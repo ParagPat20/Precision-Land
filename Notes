@@ -62,3 +62,11 @@ Save the file and reboot.
 Using CAM0 on Compute Modules
 
 If you are using a Compute Module (CM3/4) and have the camera connected to the CAM0 interface, append ,cam0 to your chosen dtoverlay line.
+
+# ==========================================
+# Direct 5.8 GHz WFB-ng Video Link (RTL8812EU / BLM8812)
+# Full guide: WFB_NG_RTL8812EU_NOTES.md
+# ==========================================
+# GCS MAC   : fc:37:6d:07:d1:ad (14 dBi Panel)
+# Drone MAC : fc:37:6d:07:d1:ac (3.5 dBi RHCP Lollipop)
+# Channel   : 161 (5805 MHz), 20 MHz bandwidth, MCS 3, STBC=1, LDPC=1
