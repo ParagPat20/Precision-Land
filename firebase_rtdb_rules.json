@@ -3,14 +3,14 @@
     "missions": {
       "$droneId": {
         "status": {
-          ".read": "auth != null",
-          ".write": "auth != null",
+          ".read": "auth != null && root.child('operators').child(auth.uid).val() === true",
+          ".write": "auth != null && root.child('operators').child(auth.uid).val() === true",
           "last_seen": {
             ".validate": "newData.isNumber()"
           },
           "telemetry": {
-            ".read": "auth != null",
-            ".write": "auth != null",
+            ".read": "auth != null && root.child('operators').child(auth.uid).val() === true",
+            ".write": "auth != null && root.child('operators').child(auth.uid).val() === true",
             "lat": {
               ".validate": "newData.isNumber()"
             },
@@ -42,11 +42,10 @@
               ".validate": "newData.isNumber()"
             }
           }
-
         },
         "control_command": {
-          ".read": "auth != null",
-          ".write": "auth != null",
+          ".read": "auth != null && root.child('operators').child(auth.uid).val() === true",
+          ".write": "auth != null && root.child('operators').child(auth.uid).val() === true",
           "type": {
             ".validate": "newData.isString() && (newData.val() == 'ARM' || newData.val() == 'TAKEOFF' || newData.val() == 'MODE_CHANGE')"
           },
@@ -54,7 +53,7 @@
             ".validate": "newData.isString() && (newData.val() == 'LAND' || newData.val() == 'RTL' || newData.val() == 'AUTO' || newData.val() == 'GUIDED' || newData.val() == 'BRAKE')"
           },
           "altitude": {
-            ".validate": "newData.isNumber()"
+            ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 60"
           },
           "status": {
             ".validate": "newData.isString() && (newData.val() == 'PENDING' || newData.val() == 'EXECUTED' || newData.val() == 'FAILED')"
@@ -73,14 +72,14 @@
           }
         },
         "active_command": {
-          ".read": "auth != null",
-          ".write": "auth != null",
+          ".read": "auth != null && root.child('operators').child(auth.uid).val() === true",
+          ".write": "auth != null && root.child('operators').child(auth.uid).val() === true",
           "status": {
             ".validate": "newData.isString() && (newData.val() == 'PENDING' || newData.val() == 'IN_PROGRESS' || newData.val() == 'COMPLETED' || newData.val() == 'FAILED' || newData.val() == 'ABORTED' || newData.val() == 'ABORT_REQUESTED' || newData.val() == 'EXPIRED_STALE' || newData.val() == 'CANCELLED')"
           },
           "telemetry": {
-            ".read": "auth != null",
-            ".write": "auth != null",
+            ".read": "auth != null && root.child('operators').child(auth.uid).val() === true",
+            ".write": "auth != null && root.child('operators').child(auth.uid).val() === true",
             "lat": {
               ".validate": "newData.isNumber()"
             },
@@ -112,18 +111,17 @@
               ".validate": "newData.isNumber()"
             }
           },
-
           "payload": {
-            ".read": "auth != null",
-            ".write": "auth != null",
+            ".read": "auth != null && root.child('operators').child(auth.uid).val() === true",
+            ".write": "auth != null && root.child('operators').child(auth.uid).val() === true",
             "TAKEOFF_ALT": {
-              ".validate": "newData.isNumber()"
+              ".validate": "newData.isNumber() && newData.val() >= 5 && newData.val() <= 120"
             },
             "CRUISE_ALT": {
-              ".validate": "newData.isNumber()"
+              ".validate": "newData.isNumber() && newData.val() >= 5 && newData.val() <= 120"
             },
             "DROP_DELAY": {
-              ".validate": "newData.isNumber()"
+              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 6"
             },
             "DRONE_DRY_WEIGHT": {
               ".validate": "newData.isNumber()"
@@ -160,6 +158,12 @@
             ".validate": "newData.isNumber()"
           }
         }
+      }
+    },
+    "operators": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": false
       }
     }
   }

@@ -40,6 +40,9 @@ Status Management:
 
 """
 import os
+# LANDING_TARGET's position fields only exist in MAVLink 2. pymavlink picks the dialect
+# version when it is first imported, so this must be set before any pymavlink import.
+os.environ["MAVLINK20"] = "1"
 import sys
 import shutil
 import glob
@@ -355,12 +358,9 @@ def telemetry_loop(cmd_ref):
                 print("[ABORT] Received Abort Request! Stopping Mission...")
                 abort_event.set()
                 mission_active_event.clear()  # Stop telemetry immediately
-                # Switch to RTL mode for safe return
-                try:
-                    vehicle.mode = VehicleMode("RTL")
-                    print("[ABORT] Vehicle mode set to RTL")
-                except Exception as e:
-                    print(f"[ABORT] Error setting RTL mode: {e}")
+                # RTL in the air, LAND on the ground (RTL from the ground would climb first)
+                if vehicle.armed:
+                    abort_flight_mode()
                 cmd_ref.update({
                     'status': 'ABORTED',
                     'aborted_at': int(time.time() * 1000)
@@ -527,7 +527,9 @@ def execute_mission_logic(mission_items, cmd_ref):
             print("[HANDSHAKE] Use Dock option is DISABLED. Skipping Dock Home check.")
 
         print("[FIREBASE] Setting Mode to AUTO...")
-        vehicle.mode = VehicleMode("AUTO")
+        if not vehicle.set_mode("AUTO"):
+            print(f"[FIREBASE] [ERROR] Flight controller refused AUTO (mode is {vehicle.mode.name}). Not arming.")
+            return False
 
         
         # Check for abort before arming
@@ -542,11 +544,7 @@ def execute_mission_logic(mission_items, cmd_ref):
         for _ in range(5):
             if abort_event.is_set():
                 print("[FIREBASE] [ABORT] Abort requested during arming wait. Switching to RTL...")
-                try:
-                    vehicle.mode = VehicleMode("RTL")
-                    print("[ABORT] Vehicle mode set to RTL")
-                except Exception as e:
-                    print(f"[ABORT] Error setting RTL mode: {e}")
+                abort_flight_mode()
                 return False
             if vehicle.armed:
                 break
@@ -562,11 +560,7 @@ def execute_mission_logic(mission_items, cmd_ref):
         # Final check for abort after arming wait
         if abort_event.is_set():
             print("[FIREBASE] [ABORT] Abort requested. Switching to RTL...")
-            try:
-                vehicle.mode = VehicleMode("RTL")
-                print("[ABORT] Vehicle mode set to RTL")
-            except Exception as e:
-                print(f"[ABORT] Error setting RTL mode: {e}")
+            abort_flight_mode()
             return False
 
         # Live mission monitoring: wait for autonomous flight and RTL landing before completing
@@ -579,6 +573,22 @@ def execute_mission_logic(mission_items, cmd_ref):
         while not abort_event.is_set():
             if abort_event.is_set():
                 print("[MISSION] Abort detected during flight. Exiting monitor loop.", flush=True)
+                return False
+
+            # The loop must always end: if the vehicle never leaves the ground (auto-disarm,
+            # refused takeoff, overweight with the dock check off) report a failure.
+            if not has_taken_off:
+                waited = time.time() - mission_start_time
+                if not vehicle.armed:
+                    print(f"[MISSION] [ERROR] Vehicle disarmed before taking off ({waited:.0f}s after arming).", flush=True)
+                    return False
+                if waited > MISSION_TAKEOFF_TIMEOUT_S:
+                    print(f"[MISSION] [ERROR] No takeoff within {MISSION_TAKEOFF_TIMEOUT_S:.0f}s. Landing.", flush=True)
+                    abort_flight_mode()
+                    return False
+            elif time.time() - mission_start_time > MISSION_MAX_DURATION_S:
+                print(f"[MISSION] [ERROR] Mission exceeded {MISSION_MAX_DURATION_S/60:.0f} min. Commanding return.", flush=True)
+                abort_flight_mode()
                 return False
 
             # Poll flight controller for active waypoint sequence
@@ -647,7 +657,48 @@ def parse_and_normalize_timestamp(ts):
     except Exception:
         return 0
 
+# Mission timing limits (seconds).
+MISSION_TAKEOFF_TIMEOUT_S = 45.0     # armed in AUTO but still on the ground
+MISSION_MAX_DURATION_S = 40 * 60.0   # longer than the ~27 min loaded hover endurance
+# Remote TAKEOFF command altitude limits (metres).
+CONTROL_TAKEOFF_MIN_M = 1.0
+CONTROL_TAKEOFF_MAX_M = 60.0
+
+
+def abort_flight_mode():
+    """Stop the current flight safely.
+
+    On the ground (or within 1 m of it) switch to LAND, which disarms; RTL from the ground
+    would climb to RTL_ALT first. In the air, return home with RTL.
+    """
+    try:
+        rel_alt = float(vehicle.location.global_relative_frame.alt or 0.0)
+    except Exception:
+        rel_alt = 0.0
+    target = 'LAND' if rel_alt < 1.0 else 'RTL'
+    try:
+        if vehicle.set_mode(target):
+            print(f"[ABORT] Vehicle mode set to {target} (alt {rel_alt:.1f} m)")
+        else:
+            print(f"[ABORT] [ERROR] Flight controller did not accept {target} (mode {vehicle.mode.name})")
+    except Exception as e:
+        print(f"[ABORT] Error setting {target} mode: {e}")
+
+
+# Only one mission may run at a time. check_mission() takes this lock before starting a
+# mission thread, and run_mission_thread() releases it when the thread ends.
+mission_busy_lock = threading.Lock()
+
+
 def run_mission_thread(command):
+    try:
+        _run_mission_thread(command)
+    finally:
+        mission_busy_lock.release()
+        print("[FIREBASE DEBUG] Mission slot released.")
+
+
+def _run_mission_thread(command):
     """
     Runs a mission in a separate thread. Handles mission execution and status updates.
     """
@@ -749,6 +800,13 @@ def run_mission_thread(command):
         active_mission_ref = None
         return
     
+    # An abort may have arrived while the mission was being prepared: do not overwrite it.
+    if abort_event.is_set():
+        print(f"[FIREBASE DEBUG] [ABORT] Mission {cmd_id} aborted before start.")
+        ref.update({'status': 'ABORTED', 'aborted_at': int(time.time() * 1000)})
+        active_mission_ref = None
+        return
+
     # Update status to IN_PROGRESS
     print("[FIREBASE DEBUG] Updating Firebase status to IN_PROGRESS...")
     ref.update({'status': 'IN_PROGRESS', 'started_at': int(time.time() * 1000)})
@@ -760,9 +818,14 @@ def run_mission_thread(command):
 
     # Check final status
     try:
+        node_id = ref.child('id').get()
         final_status = ref.child('status').get()
         print(f"[FIREBASE DEBUG] Final mission status: {final_status}")
-        if final_status == 'ABORTED':
+        if node_id is not None and str(node_id) != str(cmd_id):
+            # The app replaced active_command with another (rejected) command while this
+            # mission flew. Never overwrite that node with this mission's result.
+            print(f"[FIREBASE DEBUG] active_command now holds {node_id}; not writing the result of {cmd_id} (success={success}).")
+        elif final_status == 'ABORTED':
             print(f"[FIREBASE DEBUG] Mission {cmd_id} ended (ABORTED).")
             mission_active_event.clear()
             active_mission_ref = None
@@ -839,13 +902,41 @@ def check_mission(command):
                 except Exception:
                     pass
 
-        # Reset abort flag and mission active flag for new mission
-        abort_event.clear()
-        mission_active_event.clear()
         sender = command.get('sender_email', 'Unknown')
         print(f"[FIREBASE] Received PENDING Mission from {sender} (ID: {cmd_id})")
-        t = threading.Thread(target=run_mission_thread, args=(command,), name="MissionThread", daemon=True)
-        t.start()
+
+        # Refuse a new mission while one is running or the vehicle is armed. Starting one
+        # would upload a new mission mid-air and clear a pending abort.
+        try:
+            is_armed = bool(vehicle.armed)
+        except Exception:
+            is_armed = True
+        busy_reason = None
+        if is_armed:
+            busy_reason = 'vehicle is armed'
+        elif not mission_busy_lock.acquire(blocking=False):
+            busy_reason = 'another mission is still running'
+        if busy_reason:
+            print(f"[FIREBASE] [REJECT] Mission {cmd_id} refused: {busy_reason}.")
+            try:
+                db.reference(f'missions/{DRONE_ID}/active_command').update({
+                    'status': 'FAILED',
+                    'error': f'Rejected: {busy_reason}',
+                    'failed_at': int(time.time() * 1000),
+                })
+            except Exception as e:
+                print(f"[FIREBASE] Could not write rejection for {cmd_id}: {e}")
+            return
+
+        # Reset abort flag and mission active flag for the new mission (slot is ours now)
+        abort_event.clear()
+        mission_active_event.clear()
+        try:
+            t = threading.Thread(target=run_mission_thread, args=(command,), name="MissionThread", daemon=True)
+            t.start()
+        except Exception:
+            mission_busy_lock.release()
+            raise
         print(f"[FIREBASE] Mission thread started: {t.name}")
         return
 
@@ -858,7 +949,9 @@ def check_mission(command):
         except Exception as e:
             print(f"[FIREBASE] Could not check vehicle armed state: {e}")
 
-        if not mission_active_event.is_set() and not is_armed:
+        # A mission that is still preparing (upload, dock handshake) holds the busy lock
+        # before mission_active_event is set; an abort then must not be dropped.
+        if not mission_active_event.is_set() and not mission_busy_lock.locked() and not is_armed:
             return
 
         print("[FIREBASE] [ABORT] Abort request received from Firebase!")
@@ -876,13 +969,11 @@ def check_mission(command):
         except Exception as e:
             print(f"[FIREBASE] Error updating abort status: {e}")
 
-        # Always try to switch to RTL mode (regardless of armed status)
-        try:
-            print("[FIREBASE] [ABORT] Switching vehicle to RTL mode...")
-            vehicle.mode = VehicleMode("RTL")
-            print("[ABORT] Vehicle mode set to RTL")
-        except Exception as e:
-            print(f"[FIREBASE] Error switching to RTL: {e}")
+        # RTL in the air, LAND on the ground (RTL from the ground would climb first).
+        # A disarmed vehicle needs no mode change: the abort flag stops the mission thread.
+        if vehicle.armed:
+            print("[FIREBASE] [ABORT] Stopping the flight...")
+            abort_flight_mode()
         return
 
     else:
@@ -1094,38 +1185,47 @@ def handle_control_command(command):
     print(f"[CONTROL] Timestamp: {timestamp} ({format_timestamp(timestamp)})")
     print(f"[CONTROL] Time Diff: {time_diff/1000:.1f}s")
 
+    def _fail(reason):
+        print(f"[CONTROL] [REJECTED] {cmd_type}: {reason}")
+        ctrl_ref.update({'status': 'FAILED', 'error': reason})
+
     try:
+        # Remote ARM/TAKEOFF must never interfere with a delivery mission: they skip the
+        # dock weight check and, with AUTO_OPTIONS allowing arm-in-AUTO, an ARM in AUTO
+        # would launch whatever mission is loaded on the flight controller.
+        mission_running = mission_busy_lock.locked() or mission_active_event.is_set()
+        if cmd_type in ('ARM', 'TAKEOFF') and mission_running:
+            _fail('A delivery mission is in progress')
+            return
+
         if cmd_type == 'ARM':
-            print("[CONTROL] Arming vehicle...")
-            vehicle.armed = True
-            # Wait up to 3s for arming
-            for _ in range(3):
-                if vehicle.armed:
-                    break
-                time.sleep(1)
-            if vehicle.armed:
+            current_mode = getattr(vehicle.mode, 'name', '')
+            if current_mode == 'AUTO':
+                _fail('Refusing to arm in AUTO (it would start the loaded mission). Switch to GUIDED first.')
+                return
+            print(f"[CONTROL] Arming vehicle in {current_mode}...")
+            if vehicle.arm(timeout=5.0):
                 print("[CONTROL] [OK] Vehicle ARMED")
                 ctrl_ref.update({'status': 'EXECUTED'})
             else:
-                print("[CONTROL] [FAIL] Arming failed")
-                ctrl_ref.update({'status': 'FAILED', 'error': 'Arming timed out'})
+                _fail('Arming refused or timed out (check pre-arm messages)')
 
         elif cmd_type == 'TAKEOFF':
-            altitude = command.get('altitude', 5.0)
+            # Validate the altitude before touching the mode or arming.
+            try:
+                altitude = float(command.get('altitude', 5.0))
+            except (TypeError, ValueError):
+                _fail(f"Invalid takeoff altitude: {command.get('altitude')!r}")
+                return
+            if not math.isfinite(altitude) or not (CONTROL_TAKEOFF_MIN_M <= altitude <= CONTROL_TAKEOFF_MAX_M):
+                _fail(f'Takeoff altitude {altitude} m outside {CONTROL_TAKEOFF_MIN_M}-{CONTROL_TAKEOFF_MAX_M} m')
+                return
             print(f"[CONTROL] Takeoff to {altitude}m...")
-            # Set GUIDED mode first
-            vehicle.mode = VehicleMode("GUIDED")
-            time.sleep(0.5)
-            # Arm if not armed
-            if not vehicle.armed:
-                vehicle.armed = True
-                for _ in range(3):
-                    if vehicle.armed:
-                        break
-                    time.sleep(1)
-            if not vehicle.armed:
-                print("[CONTROL] [FAIL] Could not arm for takeoff")
-                ctrl_ref.update({'status': 'FAILED', 'error': 'Could not arm'})
+            if not vehicle.set_mode("GUIDED"):
+                _fail('Could not switch to GUIDED')
+                return
+            if not vehicle.armed and not vehicle.arm(timeout=5.0):
+                _fail('Could not arm')
                 return
             vehicle.simple_takeoff(altitude)
             print(f"[CONTROL] [OK] Takeoff command sent (alt={altitude}m)")
@@ -1138,11 +1238,11 @@ def handle_control_command(command):
                 ctrl_ref.update({'status': 'FAILED', 'error': f'Mode {mode} not allowed'})
                 return
             print(f"[CONTROL] Changing mode to {mode}...")
-            vehicle.mode = VehicleMode(mode)
-            time.sleep(0.5)
-            actual_mode = vehicle.mode.name
-            print(f"[CONTROL] [OK] Mode is now: {actual_mode}")
-            ctrl_ref.update({'status': 'EXECUTED'})
+            if vehicle.set_mode(mode):
+                print(f"[CONTROL] [OK] Mode is now: {vehicle.mode.name}")
+                ctrl_ref.update({'status': 'EXECUTED'})
+            else:
+                _fail(f'Flight controller did not switch to {mode} (now {vehicle.mode.name})')
 
         else:
             print(f"[CONTROL] [FAIL] Unknown command type: {cmd_type}")
@@ -1242,8 +1342,8 @@ parser.add_argument('--no-video', action='store_true', help="Disable the camera 
 parser.add_argument('--no-record', action='store_true', help="Disable automatic video recording during armed state.")
 parser.add_argument('--no-servo', action='store_true', help="Disable servo controller initialization and monitoring.")
 parser.add_argument('--no-camera', action='store_true', help="Disable camera and vision tracking system entirely.")
-parser.add_argument('--resolution', default='1280x720', help="Camera resolution WxH (default: 1280x720 for OV9281 mono full resolution).")
-parser.add_argument('--fps', type=int, default=120, help="Camera target FPS for high performance (default: 120).")
+parser.add_argument('--resolution', default=str(config_manager.get("CAM_RESOLUTION", "1280x720")), help="Camera resolution WxH. Default: CAM_RESOLUTION from codebase params (%(default)s).")
+parser.add_argument('--fps', type=int, default=int(config_manager.get("CAM_FPS", 30)), help="Camera target FPS. Default: CAM_FPS from codebase params (%(default)s). The Raspberry Pi AI Camera (IMX500) runs at up to 30 FPS (10 FPS at full 4056x3040).")
 parser.add_argument('--focus', default=os.environ.get('JECH_FOCUS_MODE', 'auto'), choices=['auto', 'continuous', 'manual', 'fixed', 'infinity'], help="Focus mode for 64MP camera: 'auto' (continuous with initial sweep), 'manual'/'fixed' (hyperfocal lock), 'infinity'.")
 parser.add_argument('--lens-pos', type=float, default=float(os.environ.get('JECH_LENS_POSITION', '0.5')), help="Manual lens position in dioptres (0.0=infinity, 0.5=2m hyperfocal, 1.0=1m). Default: 0.5.")
 parser.add_argument('--vflip', action='store_true', default=os.environ.get('JECH_VFLIP', '1').lower() in ('1', 'true', 'yes'), help="Vertically flip camera image for upside-down / rotated camera mounting (default: enabled).")
@@ -1289,6 +1389,24 @@ def handle_signal(signum, frame):
             aruco_tracker.stop()
     except Exception as e:
         print(f"[SYSTEM] Error releasing camera: {e}")
+    # os._exit skips every finally/atexit, so release outputs explicitly: a GPIO left high
+    # keeps the buzzer sounding, and an unclosed recording is an unreadable video file.
+    try:
+        if 'video_recorder' in globals() and video_recorder is not None:
+            print("[SYSTEM] Finalising video recording...")
+            video_recorder.stop()
+            rec_thread = getattr(video_recorder, '_thread', None)
+            if rec_thread is not None:
+                rec_thread.join(timeout=3.0)
+    except Exception as e:
+        print(f"[SYSTEM] Error stopping video recorder: {e}")
+    for name in ('alarm_controller', 'led_controller'):
+        try:
+            ctrl = globals().get(name)
+            if ctrl is not None:
+                ctrl.stop()
+        except Exception as e:
+            print(f"[SYSTEM] Error stopping {name}: {e}")
     try:
         cv2.destroyAllWindows()
     except Exception:
@@ -1325,18 +1443,10 @@ def send_land_message_v2(x_m=0.0, y_m=0.0, z_m=0.0, dist_m=0.0, x_rad=0.0, y_rad
             int(2),                                  # type of landing target: 2 = Fiducial marker
             int(pos_valid),                          # position_valid: 1 for 3D body coordinates
         )
-    except TypeError:
-        # Fallback for older pymavlink dialects (8 arguments)
-        msg = vehicle.message_factory.landing_target_encode(
-            int(time_usec),
-            int(target_num),
-            int(mavutil.mavlink.MAV_FRAME_BODY_FRD),
-            float(x_rad),
-            float(y_rad),
-            float(dist_m),
-            0.0,
-            0.0,
-        )
+    except TypeError as e:
+        # A MAVLink 1 dialect has no x/y/z/position_valid fields. Sending a v1 message would
+        # tell ArduPilot the target is straight below, so refuse instead of degrading silently.
+        raise RuntimeError("LANDING_TARGET needs MAVLink 2 (set MAVLINK20=1 before importing pymavlink)") from e
     vehicle.send_mavlink(msg)
 
 
@@ -1377,11 +1487,17 @@ def camera_to_uav(x_cam, y_cam, z_cam):
     Transforms marker 3D position from camera coordinates to Drone Body Frame (FRD - Forward, Right, Down).
     Dynamic tilt and offsets are pulled live from config_manager.
     """
-    # Flip camera values when camera is mounted inverted / rotated
-    vflip_active = config_manager.get("CAM_VFLIP", getattr(args, 'vflip', True)) or config_manager.get("CAM_FLIP_X", getattr(args, 'flip_x', False))
-    if vflip_active:
+    # Sign compensation must follow the flips the tracker actually applies to the image.
+    # Those are fixed when the camera starts, so read them from the tracker, not from the
+    # live CAM_VFLIP/CAM_HFLIP settings (changing those only takes effect after a restart).
+    # Convention kept from the flown setup: an image vflip inverts X, an hflip inverts Y.
+    # CAM_FLIP_X / CAM_FLIP_Y are extra manual inversions on top.
+    tracker = aruco_tracker if 'aruco_tracker' in globals() else None
+    image_vflip = bool(getattr(tracker, '_vflip', getattr(args, 'vflip', True)))
+    image_hflip = bool(getattr(tracker, '_hflip', getattr(args, 'hflip', False)))
+    if image_vflip != bool(config_manager.get("CAM_FLIP_X", False)):
         x_cam = -x_cam
-    if config_manager.get("CAM_FLIP_Y", getattr(args, 'flip_y', False)):
+    if image_hflip != bool(config_manager.get("CAM_FLIP_Y", False)):
         y_cam = -y_cam
 
     # 1. Dynamic Pitch rotation around lateral axis (tilted forward from nadir)
@@ -1395,7 +1511,7 @@ def camera_to_uav(x_cam, y_cam, z_cam):
     z_down    = y_cam * sin_t + z_cam * cos_t
 
     # 2. Add physical lever-arm offset
-    fwd_cm = float(config_manager.get("CAM_OFFSET_FORWARD_CM", 0.0))
+    fwd_cm = float(config_manager.get("CAM_OFFSET_FWD_CM", 0.0))
     right_cm = float(config_manager.get("CAM_OFFSET_RIGHT_CM", 0.0))
     down_cm = float(config_manager.get("CAM_OFFSET_DOWN_CM", 0.0))
 
@@ -1706,7 +1822,7 @@ init_firebase_listener()
 # Pull live values from config_manager (fallback to code defaults)
 id_to_find      = int(config_manager.get("PLND_TARGET_ID", 72))
 marker_size     = float(config_manager.get("PLND_MARKER_SIZE", 17.8))
-freq_send       = float(config_manager.get("PLND_SEND_FREQ", 10.0))
+freq_send       = max(1.0, float(config_manager.get("PLND_SEND_FREQ", 10.0)))
 
 # Listener to auto-update tracker when parameters change live via WebTools
 def _on_codebase_param_update(changed_dict):
@@ -1734,6 +1850,41 @@ config_manager.subscribe(_on_codebase_param_update)
 # Find full directory path of this script, used for loading config and other files
 cwd                 = path.dirname(path.abspath(__file__))
 calib_path          = cwd+"/../opencv/"
+
+# Raspberry Pi AI Camera (Sony IMX500) optics, from the datasheet.
+IMX500_FOCAL_MM = 4.74
+IMX500_PIXEL_UM = 1.55
+IMX500_FULL_W, IMX500_FULL_H = 4056, 3040
+
+
+def load_camera_intrinsics(calib_dir, resolution):
+    """Return (camera_matrix, distortion) for the IMX500 at exactly `resolution`.
+
+    Uses opencv/cameraMatrix_imx500_<W>x<H>.txt and cameraDistortion_imx500_<W>x<H>.txt when
+    a real calibration at this resolution exists. Otherwise builds nominal intrinsics from
+    the sensor geometry. Never reuses a calibration from another camera or resolution:
+    rescaling across aspect ratios gives wrong focal lengths and so wrong marker distances.
+    """
+    w, h = int(resolution[0]), int(resolution[1])
+    matrix_file = path.join(calib_dir, f"cameraMatrix_imx500_{w}x{h}.txt")
+    dist_file = path.join(calib_dir, f"cameraDistortion_imx500_{w}x{h}.txt")
+    if path.isfile(matrix_file) and path.isfile(dist_file):
+        print(f"[CAMERA] Using IMX500 calibration for {w}x{h}: {matrix_file}", flush=True)
+        return (np.loadtxt(matrix_file, delimiter=','),
+                np.loadtxt(dist_file, delimiter=','))
+
+    # libcamera crops the sensor to the output aspect ratio (keeping the widest field of
+    # view) and scales it, so pixels stay square: one scale factor for both axes.
+    scale = max(w / IMX500_FULL_W, h / IMX500_FULL_H)
+    f_px = IMX500_FOCAL_MM / (IMX500_PIXEL_UM * 1e-3) * scale
+    camera_matrix = np.array([[f_px, 0.0, (w - 1) / 2.0],
+                              [0.0, f_px, (h - 1) / 2.0],
+                              [0.0, 0.0, 1.0]])
+    camera_distortion = np.zeros(5)
+    print(f"[CAMERA] WARNING: no IMX500 calibration for {w}x{h} ({matrix_file}). "
+          f"Using nominal intrinsics fx=fy={f_px:.1f}px, no distortion correction. "
+          f"Calibrate at this resolution for accurate landing.", flush=True)
+    return camera_matrix, camera_distortion
 # Camera resolution: Raspberry Pi AI Camera (Sony IMX500) / Picamera2
 # Default: 640x360 or 1280x720 for high frame rate and low CPU processing overhead
 # Using parsed resolution from CLI arguments.
@@ -1743,8 +1894,7 @@ if args.no_camera:
     print("[CAMERA] Disabled via --no-camera option.", flush=True)
 else:
     try:
-        camera_matrix = np.loadtxt(calib_path + 'cameraMatrix_webcam.txt', delimiter=',')
-        camera_distortion = np.loadtxt(calib_path + 'cameraDistortion_webcam.txt', delimiter=',')
+        camera_matrix, camera_distortion = load_camera_intrinsics(calib_path, camera_resolution)
         aruco_tracker = ArucoSingleTracker(
             id_to_find=id_to_find,
             marker_size=marker_size,
@@ -1753,7 +1903,7 @@ else:
             camera_matrix=camera_matrix,
             camera_distortion=camera_distortion,
             camera_size=camera_resolution,
-            calib_size=[640, 480],
+            calib_size=camera_resolution,  # intrinsics are already at the capture size
             target_fps=args.fps,
             focus_mode=args.focus,
             lens_position=args.lens_pos,
@@ -1795,88 +1945,103 @@ print(f"Rolling Stability Buffer initialized (size: {buffer_size_val}, threshold
 
 last_recorded_ts = 0.0
 
-while True:                
-    # Detect marker in current frame
-    if aruco_tracker is None:
-        # Camera disabled/unavailable: keep loop alive for telemetry / other services.
-        marker_found, x_cm, y_cm, z_cm = (False, 0.0, 0.0, 0.0)
-        time.sleep(0.05)
-    else:
-        track_res = aruco_tracker.track(loop=False)
-        if track_res is not None and len(track_res) == 4:
-            marker_found, x_cm, y_cm, z_cm = track_res
-        else:
+_loop_error_count = 0
+_loop_error_last_log = 0.0
+
+while True:
+    try:
+        # Detect marker in current frame
+        if aruco_tracker is None:
+            # Camera disabled/unavailable: keep loop alive for telemetry / other services.
             marker_found, x_cm, y_cm, z_cm = (False, 0.0, 0.0, 0.0)
+            time.sleep(0.05)
+        else:
+            track_res = aruco_tracker.track(loop=False)
+            if track_res is not None and len(track_res) == 4:
+                marker_found, x_cm, y_cm, z_cm = track_res
+            else:
+                marker_found, x_cm, y_cm, z_cm = (False, 0.0, 0.0, 0.0)
 
-    # If armed, record the latest camera frame without blocking the tracking loop.
-    # The tracker exposes the last frame so we don't open the camera twice.
-    frame = getattr(aruco_tracker, "last_frame", None)
-    if frame is not None:
-        try:
-            mode_str = getattr(getattr(vehicle, "mode", None), "name", "UNKNOWN")
-            armed_str = "ARMED" if getattr(vehicle, "armed", False) else "DISARMED"
-            alt_obj = getattr(getattr(vehicle, "location", None), "global_relative_frame", None)
-            alt_m = getattr(alt_obj, "alt", 0.0) if alt_obj else 0.0
-            batt_obj = getattr(vehicle, "battery", None)
-            batt_v = getattr(batt_obj, "voltage", 0.0) if batt_obj else 0.0
-            tag_str = f"LOCKED #72 (Z: {z_cm:.0f}cm)" if marker_found else "SEARCHING"
-            hud_text = f"{mode_str} | {armed_str} | ALT:{alt_m:.1f}m | BATT:{batt_v:.1f}V | {tag_str}"
-            color = (0, 255, 0) if marker_found else (0, 165, 255)
-            cv2.putText(frame, hud_text, (25, 45), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2, cv2.LINE_AA)
-            if 'rtsp_streamer' in locals() and rtsp_streamer is not None:
-                rtsp_streamer.send_frame(frame)
-        except Exception:
-            pass
+        # If armed, record the latest camera frame without blocking the tracking loop.
+        # The tracker exposes the last frame so we don't open the camera twice.
+        frame = getattr(aruco_tracker, "last_frame", None)
+        if frame is not None:
+            try:
+                mode_str = getattr(getattr(vehicle, "mode", None), "name", "UNKNOWN")
+                armed_str = "ARMED" if getattr(vehicle, "armed", False) else "DISARMED"
+                alt_obj = getattr(getattr(vehicle, "location", None), "global_relative_frame", None)
+                alt_m = getattr(alt_obj, "alt", 0.0) if alt_obj else 0.0
+                batt_obj = getattr(vehicle, "battery", None)
+                batt_v = getattr(batt_obj, "voltage", 0.0) if batt_obj else 0.0
+                tag_str = f"LOCKED #72 (Z: {z_cm:.0f}cm)" if marker_found else "SEARCHING"
+                hud_text = f"{mode_str} | {armed_str} | ALT:{alt_m:.1f}m | BATT:{batt_v:.1f}V | {tag_str}"
+                color = (0, 255, 0) if marker_found else (0, 165, 255)
+                cv2.putText(frame, hud_text, (25, 45), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2, cv2.LINE_AA)
+                if 'rtsp_streamer' in locals() and rtsp_streamer is not None:
+                    rtsp_streamer.send_frame(frame)
+            except Exception:
+                pass
 
-    if getattr(vehicle, "armed", False) and video_recorder is not None:
-        try:
-            frame_ts = getattr(aruco_tracker, "last_frame_ts", 0.0)
-            if frame is not None and frame_ts > last_recorded_ts:
-                # Limit submissions to target FPS to avoid queue buildup and save CPU/memory
-                if video_recorder.target_fps > 0 and frame_ts - last_recorded_ts >= (1.0 / video_recorder.target_fps):
-                    video_recorder.submit(frame)
-                    last_recorded_ts = frame_ts
-        except Exception:
-            pass
+        if getattr(vehicle, "armed", False) and video_recorder is not None:
+            try:
+                frame_ts = getattr(aruco_tracker, "last_frame_ts", 0.0)
+                if frame is not None and frame_ts > last_recorded_ts:
+                    # Limit submissions to target FPS to avoid queue buildup and save CPU/memory
+                    if video_recorder.target_fps > 0 and frame_ts - last_recorded_ts >= (1.0 / video_recorder.target_fps):
+                        video_recorder.submit(frame)
+                        last_recorded_ts = frame_ts
+            except Exception:
+                pass
     
-    # Update detection buffer
-    if marker_found:
-        # Marker detected - append 1 and update last known position
-        detection_buffer.append(1)
-        x_uav_cm, y_uav_cm, z_uav_cm = camera_to_uav(x_cm, y_cm, z_cm)
-        last_known_position = (x_uav_cm, y_uav_cm, z_uav_cm)
-    else:
-        # Marker not detected - append 0, keep last known position
-        detection_buffer.append(0)
+        # Update detection buffer
+        if marker_found:
+            # Marker detected - append 1 and update last known position
+            detection_buffer.append(1)
+            x_uav_cm, y_uav_cm, z_uav_cm = camera_to_uav(x_cm, y_cm, z_cm)
+            last_known_position = (x_uav_cm, y_uav_cm, z_uav_cm)
+        else:
+            # Marker not detected - append 0, keep last known position
+            detection_buffer.append(0)
     
-    # Calculate confidence score (percentage of successful detections in buffer)
-    if len(detection_buffer) > 0:
-        confidence_score = (sum(detection_buffer) / len(detection_buffer)) * 100.0
-    else:
-        confidence_score = 0.0
+        # Calculate confidence score (percentage of successful detections in buffer)
+        if len(detection_buffer) > 0:
+            confidence_score = (sum(detection_buffer) / len(detection_buffer)) * 100.0
+        else:
+            confidence_score = 0.0
     
-    # Send position data only if confidence exceeds threshold and we have a valid position
-    if confidence_score >= confidence_threshold and last_known_position is not None:
-        x_uav_cm, y_uav_cm, z_uav_cm = last_known_position
-        dist_m = math.sqrt(x_uav_cm**2 + y_uav_cm**2 + z_uav_cm**2) * 0.01
+        # Send only a detection from THIS frame. ArduPilot timestamps LANDING_TARGET on arrival,
+        # so re-sending an old body-frame position after the vehicle has moved or rotated would
+        # look like a fresh, wrong fix. Between detections ArduPilot's estimator coasts on its own.
+        if marker_found and confidence_score >= confidence_threshold:
+            x_uav_cm, y_uav_cm, z_uav_cm = last_known_position
+            dist_m = math.sqrt(x_uav_cm**2 + y_uav_cm**2 + z_uav_cm**2) * 0.01
         
-        if time.time() >= time_0 + 1.0/freq_send:
-            time_0 = time.time()
-            status = "DETECTED" if marker_found else "TRACKING"
-            print(f"[{status}] Conf: {confidence_score:.0f}% | Body FRD 3D: x={x_uav_cm:4.0f}cm y={y_uav_cm:4.0f}cm z={z_uav_cm:4.0f}cm | dist={dist_m:.2f}m", flush=True)
-            send_land_message_v2(
-                x_m=x_uav_cm * 0.01,
-                y_m=y_uav_cm * 0.01,
-                z_m=z_uav_cm * 0.01,
-                dist_m=dist_m,
-                x_rad=0.0,
-                y_rad=0.0,
-                time_usec=time.time() * 1e6
-            )
-    else:
-        # Low confidence or no position data - do not send
-        # No print statements to avoid log spam
-        pass
+            if time.time() >= time_0 + 1.0/freq_send:
+                time_0 = time.time()
+                status = "DETECTED" if marker_found else "TRACKING"
+                print(f"[{status}] Conf: {confidence_score:.0f}% | Body FRD 3D: x={x_uav_cm:4.0f}cm y={y_uav_cm:4.0f}cm z={z_uav_cm:4.0f}cm | dist={dist_m:.2f}m", flush=True)
+                send_land_message_v2(
+                    x_m=x_uav_cm * 0.01,
+                    y_m=y_uav_cm * 0.01,
+                    z_m=z_uav_cm * 0.01,
+                    dist_m=dist_m,
+                    x_rad=0.0,
+                    y_rad=0.0,
+                    time_usec=time.time() * 1e6
+                )
+        else:
+            # Low confidence or no position data - do not send
+            # No print statements to avoid log spam
+            pass
     
-    # LED state is now driven by `led_state_updater()` (telemetry-only thread).
+        # LED state is now driven by `led_state_updater()` (telemetry-only thread).
+    except Exception as loop_error:
+        # One bad frame or a transient MAVLink error must not end the program mid-landing:
+        # every other thread is a daemon and would die with it.
+        _loop_error_count += 1
+        if time.time() - _loop_error_last_log > 5.0:
+            _loop_error_last_log = time.time()
+            print(f"[MAIN LOOP] [ERROR] {loop_error!r} (errors so far: {_loop_error_count})", flush=True)
+            traceback.print_exc()
+        time.sleep(0.05)
       

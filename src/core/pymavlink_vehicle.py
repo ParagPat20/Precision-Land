@@ -3,6 +3,8 @@ import threading
 import queue
 import traceback
 import contextlib
+import os
+os.environ.setdefault("MAVLINK20", "1")  # must precede the first pymavlink import
 from pymavlink import mavutil
 
 # ArduCopter mode map fallback

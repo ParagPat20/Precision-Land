@@ -294,7 +294,8 @@ class DroneLEDController(threading.Thread):
                 
     def stop(self):
         self.stop_event.set()
-        self.join()
+        if self.is_alive():
+            self.join(timeout=1.0)
         self.clear_all()
 
 # --- Buzzer Alarm Controller ---
@@ -450,9 +451,11 @@ class DroneAlarmController(threading.Thread):
 
     def stop(self):
         self.stop_event.set()
+        # Join first: the loop may still set the pin high on its last pass.
+        if self.is_alive():
+            self.join(timeout=1.0)
         if self.buzzer:
             self.buzzer.value = False
-        self.join()
 
 def run_test():
     # Helper to test the class independently

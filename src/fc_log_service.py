@@ -447,10 +447,48 @@ class FlightControllerLogService:
             print(f"[LOG SERVICE] Error removing message listeners: {e}")
 
 
+    def vehicle_is_armed(self):
+        """True when armed, or when the armed state cannot be read (fail safe)."""
+        try:
+            return bool(self.vehicle.armed)
+        except Exception:
+            return True
+
     def _serve_http(self):
         service = self
 
+        # Endpoints that move servos, change FC/companion state or start heavy MAVLink
+        # traffic. They are refused while the vehicle is armed so nothing on the network
+        # can drop the payload, rewrite parameters or restart the companion in flight.
+        armed_blocked_get = ("/api/logs/latest", "/api/fc-logs/download/")
+        armed_blocked_post = {
+            "/api/params/write",
+            "/api/servo-config",
+            "/api/servo-action",
+            "/api/system/restart",
+            "/api/system/git-pull",
+        }
+
         class Handler(BaseHTTPRequestHandler):
+            def _request_host(self):
+                return (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]").lower()
+
+            def _origin_host(self):
+                origin = self.headers.get("Origin")
+                if not origin or origin == "null":
+                    return None
+                return (urlparse(origin).hostname or "").lower()
+
+            def _origin_allowed(self):
+                # Browsers send Origin on cross-site requests. Only pages served from the
+                # same host (any port, e.g. the :8080 viewer) may call this API.
+                origin_host = self._origin_host()
+                return origin_host is None or origin_host == self._request_host()
+
+            def _refuse(self, message, status=403):
+                print(f"[LOG SERVICE] Refused {self.command} {self.path} from {self.address_string()}: {message}")
+                self._send_json({"error": message}, status=status)
+
             def do_OPTIONS(self):
                 self.send_response(204)
                 self._cors()
@@ -458,6 +496,12 @@ class FlightControllerLogService:
 
             def do_GET(self):
                 parsed = urlparse(self.path)
+                if not self._origin_allowed():
+                    self._refuse("Cross-origin request refused")
+                    return
+                if parsed.path.startswith(armed_blocked_get) and service.vehicle_is_armed():
+                    self._refuse("Refused while the vehicle is armed", status=409)
+                    return
                 if parsed.path == "/":
                     self.send_response(302)
                     self.send_header("Location", "/webtools/LogFinder/index.html?source=/api/logs&inventory=/api/fc-logs")
@@ -618,6 +662,18 @@ class FlightControllerLogService:
 
             def do_POST(self):
                 parsed = urlparse(self.path)
+                # A JSON content type forces a CORS preflight for cross-site callers, and the
+                # Origin check rejects them, so a web page elsewhere cannot drive this API.
+                content_type = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+                if not self._origin_allowed():
+                    self._refuse("Cross-origin request refused")
+                    return
+                if self.headers.get("Content-Length", "0") not in ("", "0") and content_type != "application/json":
+                    self._refuse("Content-Type must be application/json", status=415)
+                    return
+                if parsed.path in armed_blocked_post and service.vehicle_is_armed():
+                    self._refuse("Refused while the vehicle is armed", status=409)
+                    return
                 if parsed.path == "/api/fc-logs/cancel":
                     try:
                         self._send_json(service.cancel_download())
@@ -765,9 +821,12 @@ class FlightControllerLogService:
                 print(f"[LOG SERVICE] {self.address_string()} - {fmt % args}")
 
             def _cors(self):
-                self.send_header("Access-Control-Allow-Origin", "*")
-                self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-                self.send_header("Access-Control-Allow-Headers", "Content-Type")
+                origin = self.headers.get("Origin")
+                if origin and self._origin_allowed():
+                    self.send_header("Access-Control-Allow-Origin", origin)
+                    self.send_header("Vary", "Origin")
+                    self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+                    self.send_header("Access-Control-Allow-Headers", "Content-Type")
 
             def _read_json_body(self):
                 length = int(self.headers.get("Content-Length", "0"))
@@ -1439,7 +1498,28 @@ class FlightControllerLogService:
         elapsed = max(time.time() - st["start_ts"], 0.000001)
         print(f"[LOG SERVICE] QGC download complete: log {log_id}, size {file_size}, {file_size / elapsed / 1024.0:.1f} KB/s")
 
+    def _watch_arming_during_download(self, done_event):
+        """Cancel the transfer if the vehicle arms: a download pauses all telemetry streams."""
+        while not done_event.wait(0.5):
+            if self.vehicle_is_armed():
+                print("[LOG SERVICE] Vehicle armed during log download: cancelling to restore telemetry.")
+                self.cancel_download()
+                return
+
     def _download_entry(self, entry, method=None):
+        # A download sets every flight-controller data stream to 0 Hz for its whole
+        # duration, so it must never start (or keep running) while the vehicle is armed.
+        if self.vehicle_is_armed():
+            raise RuntimeError("Log download refused while the vehicle is armed")
+        done_event = threading.Event()
+        threading.Thread(target=self._watch_arming_during_download, args=(done_event,),
+                         name="LogDownloadArmWatch", daemon=True).start()
+        try:
+            return self._download_entry_locked(entry, method)
+        finally:
+            done_event.set()
+
+    def _download_entry_locked(self, entry, method=None):
         with self._download_lock:
             if not method:
                 try:
@@ -1513,21 +1593,26 @@ class FlightControllerLogService:
             logs.append(self._metadata_for_path(file_path))
         return logs
 
-    def resolve_log_path(self, relative_name):
-        candidate = (self.cache_dir / relative_name).resolve()
-        cache_root = self.cache_dir.resolve()
-        if cache_root not in candidate.parents and candidate != cache_root / relative_name:
+    @staticmethod
+    def _resolve_inside(root, relative_name):
+        """Resolve relative_name under root; refuse absolute paths, '..' and symlink escapes."""
+        root = Path(root).resolve()
+        if not relative_name or Path(relative_name).is_absolute() or "\x00" in relative_name:
             raise FileNotFoundError(relative_name)
-        if not candidate.exists():
+        candidate = (root / relative_name).resolve()
+        if candidate != root and root not in candidate.parents:
+            raise FileNotFoundError(relative_name)
+        return candidate
+
+    def resolve_log_path(self, relative_name):
+        candidate = self._resolve_inside(self.cache_dir, relative_name)
+        if not candidate.is_file():
             raise FileNotFoundError(relative_name)
         return candidate
 
     def resolve_web_asset(self, relative_name):
         relative_name = relative_name or "index.html"
-        candidate = (self.web_root / relative_name).resolve()
-        web_root = self.web_root.resolve()
-        if web_root not in candidate.parents and candidate != web_root / relative_name:
-            raise FileNotFoundError(relative_name)
+        candidate = self._resolve_inside(self.web_root, relative_name)
         if candidate.is_dir():
             candidate = candidate / "index.html"
         if not candidate.exists():

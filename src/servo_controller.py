@@ -207,6 +207,9 @@ class ServoController:
         self.last_servo6_raw_rx_time = 0
         self.last_stream_request_time = 0
         self.sequence_active = False
+        # Lock and unlock sequences must never overlap (flight controller, web tool and
+        # startup can all request one). A later request waits for the running one.
+        self._sequence_lock = threading.Lock()
         
         # Drone autonomy mode flag (can be paused via WebTool to stop flight control interference)
         self.drone_mode_enabled = True
@@ -528,27 +531,38 @@ class ServoController:
                         sid_min = sc_cfg.get("min", 0)
                         sid_max = sc_cfg.get("max", 1023)
 
-                    if not self._write1(sid, torque_addr, 0, "disable torque"):
-                        continue
-                    if not self._unlock_eprom(sid):
-                        continue
+                    # Writing EEPROM needs torque off. Only do it when the stored limits
+                    # differ: a restart (even in flight) must never let a loaded latch go limp.
+                    ofs_raw = handler.sts_toscs(home_offset, 11) if is_sts else None
+                    needs_eeprom = (
+                        self._read2(sid, min_addr) != sid_min
+                        or self._read2(sid, max_addr) != sid_max
+                        or (is_sts and self._read2(sid, STS_OFS_L) != ofs_raw)
+                    )
 
-                    if not self._write2(sid, min_addr, sid_min, "write min angle"):
-                        self._lock_eprom(sid)
-                        continue
-                    if not self._write2(sid, max_addr, sid_max, "write max angle"):
-                        self._lock_eprom(sid)
-                        continue
+                    if not needs_eeprom:
+                        print(f"[SERVO] Servo ID {sid}: limits already stored, keeping torque on.")
+                    else:
+                        if not self._write1(sid, torque_addr, 0, "disable torque"):
+                            continue
+                        if not self._unlock_eprom(sid):
+                            continue
 
-                    if is_sts:
-                        val = handler.sts_toscs(home_offset, 11)
-                        if not self._write2(sid, STS_OFS_L, val, "write home offset"):
+                        if not self._write2(sid, min_addr, sid_min, "write min angle"):
+                            self._lock_eprom(sid)
+                            continue
+                        if not self._write2(sid, max_addr, sid_max, "write max angle"):
                             self._lock_eprom(sid)
                             continue
 
-                    time.sleep(0.05)
-                    if not self._lock_eprom(sid):
-                        continue
+                        if is_sts:
+                            if not self._write2(sid, STS_OFS_L, ofs_raw, "write home offset"):
+                                self._lock_eprom(sid)
+                                continue
+
+                        time.sleep(0.05)
+                        if not self._lock_eprom(sid):
+                            continue
 
                     # Put ST servos into Position Control Mode (Mode 0) and enable holding torque
                     if is_sts:
@@ -1135,6 +1149,7 @@ class ServoController:
         last_p2 = pos2_start if r2 == COMM_SUCCESS else 0
         stall_count = 0
         threshold_fired = False
+        reached = False
 
         while time.time() - start_t < max_wait:
             if check_emergency_stop():
@@ -1166,6 +1181,7 @@ class ServoController:
             p2_done = (r2 == COMM_SUCCESS and dist2 <= tolerance)
 
             if p1_done and p2_done:
+                reached = True
                 break
 
             # Mechanical seated lid / resistance check near target
@@ -1174,6 +1190,7 @@ class ServoController:
                     stall_count += 1
                     if stall_count >= 10 and dist1 <= (tolerance + 50) and dist2 <= (tolerance + 50):
                         print(f"\n[SERVO] [LID SEATED] Mechanical limit reached (ID 1: {pos1_now}, ID 2: {pos2_now}). Holding target position...")
+                        reached = True
                         break
                 else:
                     stall_count = 0
@@ -1196,7 +1213,9 @@ class ServoController:
             except Exception as cb_err:
                 print(f"[SERVO] Error in fallback on_threshold_cb: {cb_err}")
 
-        return True
+        if not reached:
+            print(f"[SERVO] [WARNING] {label}: lid did not reach target within {max_wait:.0f}s.")
+        return reached
 
     def move_latches(self, target3, target4, speed=DEFAULT_LATCH_SPEED, timeout=5.0):
         """
@@ -1276,7 +1295,11 @@ class ServoController:
                 When Servo 1 & 2 reach the threshold near target, trigger Latches (Servo 3 & 4) to lock.
                 Servo 1 & 2 continue all the way to their target and hold torque (never stopped or disabled).
         Step 2: Ensure Latches (Servo 3 & 4) reach lock target with full torque.
+        Returns True only when the latches confirm the lock position.
         """
+        if not self._sequence_lock.acquire(timeout=30.0):
+            print("[SERVO] [ERROR] Lock request dropped: another sequence is still running after 30s.")
+            return False
         self.sequence_active = True
         try:
             print("\n--- STARTING 4-SERVO LOCKING SEQUENCE ---")
@@ -1293,12 +1316,13 @@ class ServoController:
 
             if not force and self.last_state == 'lock':
                 print("[SERVO SAFETY] Mechanism is ALREADY LOCKED (last_state='lock'). Re-verifying latches...")
-                self.move_latches(sc3_pos, sc4_pos, sc_spd, timeout=2.0)
-                return
+                if self.move_latches(sc3_pos, sc4_pos, sc_spd, timeout=2.0):
+                    return True
+                print("[SERVO SAFETY] Latches not at lock position: running the full lock sequence.")
 
             # Step 1: Move Dual Lid DOWN synchronously towards st1_pos & st2_pos with full torque
             print(f"\nStep 1: Dual Lid DOWN -> ID 1: {st1_pos} & ID 2: {st2_pos} (Speed: {st_spd}, Tol: ±{st_tol})")
-            self.move_dual_lid_sync(
+            lid_ok = self.move_dual_lid_sync(
                 st1_pos, st2_pos,
                 speed=st_spd, acc=st_acc, tolerance=st_tol,
                 label="LOCK: DUAL LID DOWN"
@@ -1307,23 +1331,41 @@ class ServoController:
 
             # Step 2: Engage Latches (Servo 3 & 4) with FULL TORQUE (Sequential - prevents half-duplex UART bus collisions)
             print(f"\nStep 2: Engaging Latches with FULL TORQUE -> ID 3: {sc3_pos} & ID 4: {sc4_pos} (Speed: {sc_spd})")
-            self.move_latches(sc3_pos, sc4_pos, speed=sc_spd, timeout=5.0)
+            latches_ok = self.move_latches(sc3_pos, sc4_pos, speed=sc_spd, timeout=5.0)
+            if not latches_ok:
+                print("[SERVO WARNING] Latches did not confirm lock. Retrying once...")
+                time.sleep(0.2)
+                latches_ok = self.move_latches(sc3_pos, sc4_pos, speed=sc_spd, timeout=3.0)
+
+            if not (lid_ok and latches_ok):
+                # Do not record 'lock': the next request must run the full sequence again.
+                print(f"[SERVO] [ERROR] LOCK NOT CONFIRMED (lid_ok={lid_ok}, latches_ok={latches_ok}). Payload may be unsecured!")
+                self.last_state = 'unknown'
+                return False
 
             print("\nLocking sequence complete! All servos reached target with torque held.")
             self.last_state = 'lock'
             self._save_state('lock')
+            return True
         except Exception as e:
             print(f"[SERVO] Locking sequence failed: {e}")
             traceback.print_exc()
+            self.last_state = 'unknown'
+            return False
         finally:
             self.sequence_active = False
+            self._sequence_lock.release()
 
     def perform_unlocking(self, force=False):
         """
         Execute 4-servo unlocking sequence:
         Step 1: Retract Latches (Servo 3 & Servo 4) with FULL TORQUE completely out to unlock targets.
         Step 2: ONLY AFTER latches are fully retracted, Move Dual Lid (Servo 1 & Servo 2) to unlock target.
+        Returns True only when both steps confirm their targets.
         """
+        if not self._sequence_lock.acquire(timeout=30.0):
+            print("[SERVO] [ERROR] Unlock request dropped: another sequence is still running after 30s.")
+            return False
         self.sequence_active = True
         try:
             print("\n--- STARTING 4-SERVO UNLOCKING SEQUENCE ---")
@@ -1339,7 +1381,7 @@ class ServoController:
 
             if not force and self.last_state == 'unlock':
                 print("[SERVO SAFETY] Mechanism is ALREADY UNLOCKED (last_state='unlock'). Skipping redundant unlock moves.")
-                return
+                return True
 
             # Step 1: Retract Latches (SC servos 3 & 4) with FULL TORQUE
             print(f"\nStep 1: Retracting Latches with FULL TORQUE -> ID 3: {sc3_pos} & ID 4: {sc4_pos} (Speed: {sc_spd})")
@@ -1347,23 +1389,37 @@ class ServoController:
             if not latches_ok:
                 print("[SERVO WARNING] Latches taking longer or under resistance. Re-verifying full torque unlock position...")
                 time.sleep(0.2)
-                self.move_latches(sc3_pos, sc4_pos, speed=sc_spd, timeout=3.0)
+                latches_ok = self.move_latches(sc3_pos, sc4_pos, speed=sc_spd, timeout=3.0)
+            if not latches_ok:
+                # Lifting the lid against latches that are still engaged would strain the
+                # mechanism and leave the state unknown, so stop here.
+                print("[SERVO] [ERROR] Latches did not retract. Lid NOT moved; unlock aborted.")
+                self.last_state = 'unknown'
+                return False
 
             time.sleep(0.3)
 
             # Step 2: Now that latches are safely out, move Dual Lid to UNLOCK targets
             print(f"\nStep 2: Moving Dual Lid to UNLOCK -> ID 1: {st1_pos} & ID 2: {st2_pos} (Speed: {st_spd}, Tol: ±{st_tol})")
-            self.move_dual_lid_sync(st1_pos, st2_pos, speed=st_spd, acc=st_acc, tolerance=st_tol, label="UNLOCK: DUAL LID UP")
+            lid_ok = self.move_dual_lid_sync(st1_pos, st2_pos, speed=st_spd, acc=st_acc, tolerance=st_tol, label="UNLOCK: DUAL LID UP")
             time.sleep(0.3)
+            if not lid_ok:
+                print("[SERVO] [ERROR] Lid did not reach the unlock position.")
+                self.last_state = 'unknown'
+                return False
 
             print("\nUnlocking sequence complete! All servos at unlock target.")
             self.last_state = 'unlock'
             self._save_state('unlock')
+            return True
         except Exception as e:
             print(f"[SERVO] Unlocking sequence failed: {e}")
             traceback.print_exc()
+            self.last_state = 'unknown'
+            return False
         finally:
             self.sequence_active = False
+            self._sequence_lock.release()
 
     def start_monitoring(self):
         if self._running:

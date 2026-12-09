@@ -1,5 +1,7 @@
 # Hexacopter Specifications & Technical Reference
 
+![16-Inch Payload Hexacopter CAD Model (16IN_PF_V1)](hexacopter_cover.png)
+
 A structured engineering reference manual detailing the airframe, propulsion, avionics, companion compute, telemetry links, robotic actuation, and firmware configuration for the custom heavy-payload hexacopter platform.
 
 ---
@@ -69,12 +71,10 @@ flowchart TD
     end
 
     subgraph PROPULSION["🚀 4. Propulsion & Speed Control"]
-        ESC1["BotLab 55A ESC #1 (Motors 1-3)"]
-        ESC2["BotLab 55A ESC #2 (Motors 4-6)"]
+        ESC["6x Hobbywing XRotor 40A OPTO ESCs"]
         MOT["6x T-Motor MN4110 KV400 + 16x5.5 Props"]
         
-        ESC1 --> MOT
-        ESC2 --> MOT
+        ESC --> MOT
     end
 
     subgraph ROBOTICS["🦾 5. Robotic Actuation & Auxiliary"]
@@ -89,13 +89,11 @@ flowchart TD
 
     %% Cross-Subsystem Interconnects
     PMU ==>|"5.2V FC Power + DroneCAN"| FC
-    PMU ==>|"22.2V DC Main Bus"| ESC1
-    PMU ==>|"22.2V DC Main Bus"| ESC2
+    PMU ==>|"22.2V DC Main Bus"| ESC
     UBEC ==>|"5.0V @ 7.0A Logic DC"| RPI
     XL ==>|"7.0V @ 5.0A Servo Rail"| SDRV
     FC <==>|"MAVLink2 (921.6k baud)"| RPI
-    FC -->|"DShot600 (M1-M3)"| ESC1
-    FC -->|"DShot600 (M4-M6)"| ESC2
+    FC -->|"PWM / OneShot (M1-M6)"| ESC
     RPI -->|"USB / UART Control"| SDRV
     FC -. "Arming Status Sync" .-> ESP
 ```
@@ -118,6 +116,15 @@ flowchart TD
 | **Landing Gear** | Fixed High-Clearance Struts | 320 mm ground clearance for underslung payload bay |
 | **Chassis Dry Weight** | 5.50 kg | Complete mechanical structure, wiring, and avionics |
 
+### 2.1 Aerodynamic Supercar Canopy & GNSS Cutout (AERO_CAR_CANOPY)
+
+To protect the avionics and optimize forward flight aerodynamics, the airframe features a custom automotive/supercar-styled fastback canopy:
+
+* **CF Plate Border Inset:** The base perimeter is strictly contoured to sit **inside the carbon fiber top plate border** ($X \in [-68\text{ mm}, +68\text{ mm}]$, $Y \in [-160\text{ mm}, +160\text{ mm}]$), maintaining a clean 5–10 mm exposed carbon fiber margin along all edges and avoiding interference with arm clamp bolts.
+* **Dedicated GNSS/GPS Cutout:** Features a precision $\varnothing 68\text{ mm}$ circular aperture centered at $(X = 0\text{ mm}, Y = +98.7\text{ mm})$ directly framing the CUAV NEO 3 Pro GNSS module (`GPS_TOP:1`). This ensures 100% unobstructed satellite sky visibility and eliminates RF attenuation from the canopy shell.
+* **Cabin & Fastback Geometry:** Lofted multi-section profile with low forward aerodynamic nose ($Z = 24\text{ mm}$), shoulder beltline ($Z = 65\text{ mm}$), and cockpit roof apex ($Z = 108\text{ mm}$) providing generous internal headroom over the CUAV V6X autopilot ($Z = 96.4\text{ mm}$) and companion computer before tapering into a sleek fastback tail.
+* **Wall Thickness & Finish:** 2.0 mm high-impact lightweight polymer/composite shell finished in Gloss Enamel Black (`Paint - Enamel Glossy (Black)`).
+
 ---
 
 ## 3. Propulsion System
@@ -138,20 +145,17 @@ The propulsion architecture features six brushless outrunner motors and carbon f
 * **Hover Operating Point (10.5 kg AUW):** ~14.5 A – 15.5 A per motor (~4,800 RPM)
 * **Thermal Design:** 220°C high-temperature copper windings, N45SH neodymium magnets, and centrifugal internal cooling fins
 
-### 3.2 Electronic Speed Controllers (2 × BotLab 55A 4-in-1)
-* **Model:** BotLab Dynamics BotDrive 55A 4-in-1 ESC (2 Units, 8 total channels, 6 active)
-* **Continuous / Burst Current:** 55 A continuous / 60 A burst (per channel)
-* **Input Voltage:** 2S–6S LiPo (8.4 V – 25.2 V)
-* **Microcontroller (MCU):** 32-bit Artery AT32F421G8U7 (120 MHz ARM® Cortex®-M4)
-* **Gate Drivers:** FD6288Q high-voltage 3-phase drivers
-* **Firmware:** AM32 (Target: `AM32_AT32PB4_540_F421` / `AM32_F4A_4IN1_F421`)
-* **Control Protocol:** DShot600 (digital bidirectional motor telemetry with EDT packet feedback)
-* **Mounting Standard:** 30.5 mm × 30.5 mm pattern with anti-vibration silicone grommets
-* **Capacitance & Ripple Filtering:** Dedicated 1000 µF 35V Low-ESR electrolytic capacitor per board
-* **BEC Output:** None (Opto-isolated logic; logic 3.3V generated internally from VBat)
+### 3.2 Electronic Speed Controllers (6 × Hobbywing XRotor 40A OPTO)
+* **Model:** Hobbywing XRotor 40A Multi-Rotor ESC (6 Standalone Units, 1 per motor arm)
+* **Continuous / Burst Current:** 40 A continuous / 60 A burst (10s)
+* **Input Voltage:** 2S–6S LiPo (7.4 V – 25.2 V)
+* **Core Microcontroller & Firmware:** Dedicated multirotor-optimized core program with fast throttle response and ultra-low latency
+* **Signal Transmission:** Twisted-pair signal leads for high noise immunity against electromagnetic interference
+* **Control Protocol:** PWM (up to 621Hz throttle signal frequency compatible with ArduPilot)
+* **Mounting Standard:** Mounted along carbon fiber arms directly beneath motors in propwash airflow
+* **BEC Output:** None (Opto-isolated design; prevents RF interference and ground loops)
 * **Channel Allocations:**
-  * **Board 1 (Right Bay):** Channels 1, 2, 3 → Drives **Motors 1, 2, 3** (DShot Instances 8, 9, 10; Ch 4 spare)
-  * **Board 2 (Left Bay):** Channels 1, 2, 3 → Drives **Motors 4, 5, 6** (DShot Instances 11, 12, 13; Ch 4 spare)
+  * **CUAV V6X M1–M6 Outputs:** Channels 1 to 6 directly driving ESC 1 through ESC 6 (Motors 1 to 6)
 
 ### 3.3 Propellers (6 × 16×5.5" Carbon Fiber)
 * **Dimensions:** 16 inches diameter × 5.5 inches pitch
@@ -401,8 +405,7 @@ To ensure total RF isolation and prevent cross-channel interference, the platfor
 | **13** | **Vision** | **Raspberry Pi AI Camera** | Sony IMX500, 12.3MP + On-Sensor NPU (RP2040 DSP) | Edge AI Object Detection & Precision Landing (CSI-2) | 25 × 24 × 12 mm | Forward Nose Bay |
 | **14** | **Connectivity** | **CAPUF EC200U 4G LTE** | Quectel EC200U-CN Cat 1 Modem + GNSS | Beyond Visual Line of Sight (BVLOS) Telemetry (USB) | 40 × 30 × 10 mm | Top Deck Flank |
 | **15** | **Connectivity** | **BL-M8812EU2 5GHz Wi-Fi** | Realtek RTL8812EU (800mW / 29dBm, 2T2R 802.11ac) | Long-Range Digital Video & Local ROS2 Link (USB 2.0) | 32 × 32 × 10 mm | Internal Chassis Bay (Right Flank) |
-| **16** | **Propulsion** | **BotLab 55A ESC #1** | AM32 32-bit AT32F421 4-in-1 ESC (Ch 1–3) | Drives Motors 1, 2, 3 via Digital DShot600 | 44 × 44 × 9 mm | Internal Bay (Right Side) |
-| **17** | **Propulsion** | **BotLab 55A ESC #2** | AM32 32-bit AT32F421 4-in-1 ESC (Ch 4–6) | Drives Motors 4, 5, 6 via Digital DShot600 | 44 × 44 × 9 mm | Internal Bay (Left Side) |
+| **16** | **Propulsion** | **6 × Hobbywing XRotor 40A ESC** | 2S–6S 40A OPTO Multi-Rotor ESCs (High Noise Immunity) | Individual Motor Speed Control for Motors 1–6 (PWM) | 68 × 25 × 8.7 mm (ea.) | Motor Arms 1 to 6 (Propwash) |
 | **18** | **Propulsion** | **6 × T-Motor MN4110 KV400** | 12N14P Brushless Motors + 16×5.5 Carbon Props | 6-Rotor Heavy-Lift Propulsion System | Φ47.4 × 36.7 mm (ea.) | Arm Tips 1 to 6 |
 | **19** | **Actuation** | **Waveshare Servo Driver** | Multi-Channel Serial Bus Servo Interface Board | ST/SC Protocol Command & Power Router (UART/USB) | 45 × 35 × 12 mm | Underslung Actuator Base |
 | **20** | **Actuation** | **ST3215 Servo (30 kg·cm)** | High-Torque Programmable Serial Bus Servo | Heavy Payload Drop & Winch Articulation | 40 × 20 × 40 mm | Underslung Payload Rig |

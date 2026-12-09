@@ -183,9 +183,27 @@ class ArucoSingleTracker():
             try:
                 self._picam2 = Picamera2()
                 # Configure camera with specified resolution in native BGR format for OpenCV
-                cfg = self._picam2.create_preview_configuration(main={"size": (int(camera_size[0]), int(camera_size[1])), "format": "BGR888"})
+                # Request the frame rate via FrameDurationLimits; libcamera clamps it to what the
+                # selected sensor mode supports (IMX500 AI Camera: 30 FPS max, 10 FPS at 4056x3040).
+                fps_req = float(self.target_fps) if self.target_fps and float(self.target_fps) > 0 else 30.0
+                frame_us = int(1_000_000 / fps_req)
+                cfg = self._picam2.create_preview_configuration(
+                    main={"size": (int(camera_size[0]), int(camera_size[1])), "format": "BGR888"},
+                    controls={"FrameDurationLimits": (frame_us, frame_us)},
+                    buffer_count=4,
+                )
                 self._picam2.configure(cfg)
                 self._picam2.start()
+                try:
+                    md = self._picam2.capture_metadata()
+                    dur = md.get("FrameDuration")
+                    actual = (1_000_000 / dur) if dur else 0.0
+                    print(f"[CAMERA] Requested {fps_req:.0f} FPS, sensor running at {actual:.1f} FPS "
+                          f"(sensor mode {self._picam2.camera_configuration().get('sensor', {})})")
+                    if actual and actual < fps_req - 1:
+                        print(f"[CAMERA] Note: {fps_req:.0f} FPS is above this camera/mode's limit; using {actual:.1f} FPS.")
+                except Exception:
+                    pass
                 
                 # Configure Focus if supported by camera sensor
                 try:

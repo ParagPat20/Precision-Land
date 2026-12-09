@@ -190,19 +190,19 @@ PARAM_DEFINITIONS: List[Dict[str, Any]] = [
         "category": "Camera & Vision",
         "default": "1280x720",
         "type": "choice",
-        "options": ["1920x1080", "1456x1088", "1280x720", "640x480", "4608x2592"],
+        "options": ["4056x3040", "2028x1520", "1920x1080", "1280x720", "640x480"],
         "unit": "WxH",
         "env_var": "JECH_CAM_RESOLUTION",
-        "description": "Camera video capture resolution Width x Height (1280x720 recommended for high FPS)."
+        "description": "Camera output resolution Width x Height. Raspberry Pi AI Camera (IMX500) sensor modes: 2028x1520 @ 30 FPS, 4056x3040 @ 10 FPS; smaller sizes are scaled from the 2028x1520 mode (16:9 sizes are cropped)."
     },
     {
         "name": "CAM_FPS",
         "category": "Camera & Vision",
-        "default": 60,
+        "default": 30,
         "type": "int",
         "unit": "FPS",
         "env_var": "JECH_CAM_FPS",
-        "description": "Sensor capture target framerate (30, 60, or 120 FPS depending on camera)."
+        "description": "Sensor capture target framerate. Raspberry Pi AI Camera (IMX500): max 30 FPS (10 FPS at 4056x3040); libcamera clamps higher requests."
     },
     {
         "name": "CAM_VFLIP",
@@ -210,7 +210,7 @@ PARAM_DEFINITIONS: List[Dict[str, Any]] = [
         "default": True,
         "type": "bool",
         "env_var": "JECH_VFLIP",
-        "description": "Vertically flip camera image in software (required when camera is mounted upside down/rotated)."
+        "description": "Vertically flip camera image in software (required when camera is mounted upside down/rotated). Applied when the camera starts: restart Precision-Land after changing it. Landing coordinate signs follow the flip actually in use."
     },
     {
         "name": "CAM_HFLIP",
@@ -218,7 +218,7 @@ PARAM_DEFINITIONS: List[Dict[str, Any]] = [
         "default": False,
         "type": "bool",
         "env_var": "JECH_HFLIP",
-        "description": "Horizontally flip camera image in software."
+        "description": "Horizontally flip camera image in software. Applied when the camera starts: restart Precision-Land after changing it. Landing coordinate signs follow the flip actually in use."
     },
     {
         "name": "CAM_FLIP_X",
@@ -226,7 +226,7 @@ PARAM_DEFINITIONS: List[Dict[str, Any]] = [
         "default": False,
         "type": "bool",
         "env_var": "JECH_FLIP_X",
-        "description": "Invert X coordinate axis in camera-to-UAV body transformation."
+        "description": "Extra manual inversion of the camera X axis in the camera-to-body transform, on top of the automatic flip compensation."
     },
     {
         "name": "CAM_FLIP_Y",
@@ -234,7 +234,7 @@ PARAM_DEFINITIONS: List[Dict[str, Any]] = [
         "default": False,
         "type": "bool",
         "env_var": "JECH_FLIP_Y",
-        "description": "Invert Y coordinate axis in camera-to-UAV body transformation."
+        "description": "Extra manual inversion of the camera Y axis in the camera-to-body transform, on top of the automatic flip compensation."
     },
     {
         "name": "CAM_FOCUS_MODE",

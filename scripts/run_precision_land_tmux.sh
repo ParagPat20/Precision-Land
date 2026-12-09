@@ -18,7 +18,10 @@ PYTHON_CMD="python3"
 MAIN_PY="${PROJECT_DIR}/src/main.py"
 MEDIAMTX_CFG="${USER_HOME}/mediamtx.yml"
 MAVPROXY_SH="${USER_HOME}/start_mavproxy.sh"
-WEB_DIR="${USER_HOME}"
+# Only this folder is published on :8080. Never point it at $HOME: that would expose
+# ~/.ssh, serviceAccountKey.json and other credentials to anyone on the network.
+WEB_DIR="${FPV_WEB_DIR:-${USER_HOME}/fpv_web}"
+mkdir -p "${WEB_DIR}"
 
 # Fallback config locations inside project if missing in home
 if [[ ! -f "${MEDIAMTX_CFG}" && -f "${PROJECT_DIR}/mediamtx.yml" ]]; then

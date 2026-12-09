@@ -21,6 +21,67 @@ class MissionItem:
         self.current = current
         self.autocontinue = autocontinue
 
+# Allowed ranges for values that arrive from the app. A mission outside them is refused
+# instead of flown. DROP_DELAY must stay well under the flight controller's DISARM_DELAY
+# (10 s): the drone sits landed and armed for that time, and if it disarms at the delivery
+# point the mission cannot take off again.
+MISSION_VALUE_LIMITS = {
+    'TAKEOFF_ALT': (5.0, 120.0),
+    'CRUISE_ALT': (5.0, 120.0),
+    'UNLOAD_TAKEOFF_ALT': (2.0, 15.0),
+    'UNLOAD_CLIMB_SPEED': (0.2, 2.0),
+    'NORMAL_CLIMB_SPEED': (0.5, 5.0),
+    'FLY_SPEED': (0.0, 15.0),          # 0 = keep the flight controller's WPNAV_SPEED
+    'DROP_DELAY': (0.0, 6.0),
+    'SERVO_NUM': (1, 16),
+    'LID_UNLOCK_PWM': (800, 2200),
+    'LID_LOCK_PWM': (800, 2200),
+}
+MAX_DELIVERY_DISTANCE_M = 5000.0
+
+
+def validate_mission_values(values):
+    """Cast and range-check mission values in place; raise ValueError when out of range."""
+    for name, (low, high) in MISSION_VALUE_LIMITS.items():
+        if name not in values:
+            continue
+        try:
+            number = float(values[name])
+        except (TypeError, ValueError):
+            raise ValueError(f"{name} must be a number, got {values[name]!r}")
+        if not math.isfinite(number) or not (low <= number <= high):
+            raise ValueError(f"{name}={number:g} is outside the allowed range {low}-{high}")
+        values[name] = int(round(number)) if isinstance(low, int) else number
+
+
+def distance_m(a, b):
+    """Great-circle distance in metres between two LatLng points."""
+    lat1, lat2 = math.radians(a.latitude), math.radians(b.latitude)
+    dlat = lat2 - lat1
+    dlon = math.radians(b.longitude - a.longitude)
+    h = math.sin(dlat / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin(dlon / 2) ** 2
+    return 2 * 6371000.0 * math.asin(math.sqrt(min(1.0, h)))
+
+
+def validate_route(home, target):
+    """Refuse missions without a real home fix or with an unreachable/invalid target."""
+    for label, point in (('home', home), ('delivery', target)):
+        if not isinstance(point, LatLng):
+            raise ValueError(f"{label} location missing")
+        try:
+            lat, lon = float(point.latitude), float(point.longitude)
+        except (TypeError, ValueError):
+            raise ValueError(f"{label} location is not numeric")
+        point.latitude, point.longitude = lat, lon
+        if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+            raise ValueError(f"{label} location ({lat}, {lon}) is out of range")
+    if home.latitude == 0.0 and home.longitude == 0.0:
+        raise ValueError("No GPS position for home: refusing to plan a mission from (0, 0)")
+    dist = distance_m(home, target)
+    if dist > MAX_DELIVERY_DISTANCE_M:
+        raise ValueError(f"Delivery point is {dist:.0f} m away; limit is {MAX_DELIVERY_DISTANCE_M:.0f} m")
+
+
 class TemplateCommand:
     def __init__(self, type_name, params=None):
         self.type = type_name
@@ -156,6 +217,9 @@ class DeliveryTemplate:
 
         if 'SERVO_NUM' not in values:
             values['SERVO_NUM'] = 6
+
+        validate_mission_values(values)
+        validate_route(home_location, delivery_location)
 
         print(f"[MISSION GENERATOR] Configured: Takeoff Alt={values.get('TAKEOFF_ALT')}m, Cruise Alt={values.get('CRUISE_ALT')}m, Speed={values.get('FLY_SPEED')}m/s, Drop Delay={values.get('DROP_DELAY')}s, Servo={values.get('SERVO_NUM')}")
 
