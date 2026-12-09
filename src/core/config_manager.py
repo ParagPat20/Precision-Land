@@ -367,6 +367,15 @@ PARAM_DEFINITIONS: List[Dict[str, Any]] = [
         "description": "Initial startup PWM pulse width for MAVLink Servo Channel 16 (1000 = locked/low)."
     },
     {
+        "name": "PAYLOAD_SERVO_CHANNEL",
+        "category": "Servo Controls",
+        "default": 9,
+        "type": "int",
+        "unit": "",
+        "env_var": "JECH_PAYLOAD_SERVO_CHANNEL",
+        "description": "Flight-controller output (SERVOn) used as the payload lock/unlock signal. The mission sets it with DO_SET_SERVO and the Pi reads it from SERVO_OUTPUT_RAW. Must be an unused AUX output (9-16) with SERVOn_FUNCTION=0; outputs 1-8 are refused because the hexacopter motors use them."
+    },
+    {
         "name": "SERVO_UNLOCK_PWM",
         "category": "Servo Controls",
         "default": 2000,

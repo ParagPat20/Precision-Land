@@ -164,7 +164,7 @@ class ServoController:
     ID 1: ST3215
     ID 2 & 3: SC09
     
-    PWM Channel 6 mapping:
+    Payload trigger: flight-controller output PAYLOAD_SERVO_CHANNEL (AUX, default SERVO9):
     - HIGH (> 1500): Unlocking sequence
     - LOW (<= 1500): Locking sequence
     """
@@ -203,8 +203,12 @@ class ServoController:
         self.state_file = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "servo_state.json"))
         
         # Lock sequence state variables
-        self.servo6_raw = 0
-        self.last_servo6_raw_rx_time = 0
+        # Payload lock/unlock signal: an AUX flight-controller output (default SERVO9).
+        # Outputs 1-8 are never used: on the hexacopter outputs 1-6 drive the motors, and a
+        # motor crossing 1500 us in flight would unlock the payload.
+        self.trigger_channel = self._resolve_trigger_channel()
+        self.trigger_raw = 0
+        self.last_trigger_rx_time = 0
         self.last_stream_request_time = 0
         self.sequence_active = False
         # Lock and unlock sequences must never overlap (flight controller, web tool and
@@ -218,11 +222,11 @@ class ServoController:
         self.last_triggered_state = saved_st
         self.last_state = saved_st
 
-        # Register MAVLink message listener for Servo Output Channel 6
+        # Register MAVLink message listener for the payload trigger output
         if self.vehicle:
             try:
                 self.vehicle.add_message_listener('SERVO_OUTPUT_RAW', self._servo_output_listener)
-                print("[SERVO] Registered SERVO_OUTPUT_RAW listener for Channel 6.")
+                print(f"[SERVO] Registered SERVO_OUTPUT_RAW listener for SERVO{self.trigger_channel}.")
             except Exception as e:
                 print(f"[SERVO] Warning: Failed to add SERVO_OUTPUT_RAW message listener: {e}")
 
@@ -868,9 +872,29 @@ class ServoController:
         except Exception as e:
             print(f"[SERVO] Error requesting MAVLink streams: {e}")
 
+    @staticmethod
+    def _resolve_trigger_channel():
+        try:
+            from core.config_manager import config_manager
+            channel = int(config_manager.get("PAYLOAD_SERVO_CHANNEL", 9))
+        except Exception:
+            channel = 9
+        if not 9 <= channel <= 16:
+            print(f"[SERVO] [WARNING] PAYLOAD_SERVO_CHANNEL={channel} is a motor/main output. Using SERVO9.")
+            channel = 9
+        print(f"[SERVO] Payload trigger channel: SERVO{channel} (SERVO_OUTPUT_RAW servo{channel}_raw)")
+        return channel
+
     def _servo_output_listener(self, vehicle, name, message):
-        self.servo6_raw = getattr(message, 'servo6_raw', 0)
-        self.last_servo6_raw_rx_time = time.time()
+        # SERVO_OUTPUT_RAW with port 0 carries outputs 1-16 (9-16 are MAVLink 2 extensions);
+        # ignore other port groups, whose fields describe different outputs.
+        if getattr(message, 'port', 0) != 0:
+            return
+        value = getattr(message, f'servo{self.trigger_channel}_raw', None)
+        if value is None:
+            return
+        self.trigger_raw = int(value)
+        self.last_trigger_rx_time = time.time()
 
     def _clamp_wiggle(self, sid, target, wiggle_dir):
         limits = SERVO_LIMITS.get(sid)
@@ -1446,26 +1470,25 @@ class ServoController:
 
                 # Periodically request the stream if we haven't received a MAVLink update recently
                 current_time = time.time()
-                if (current_time - self.last_servo6_raw_rx_time > 3.0) and (current_time - self.last_stream_request_time > 5.0):
+                if (current_time - self.last_trigger_rx_time > 3.0) and (current_time - self.last_stream_request_time > 5.0):
                     self.request_servo_output_raw_stream()
                     self.last_stream_request_time = current_time
 
-                # Read target state from Servo Channel 6 (SERVO_OUTPUT_RAW)
-                ch6 = 0
-                if self.servo6_raw > 0:
-                    ch6 = self.servo6_raw
+                # Read target state from the payload trigger output (SERVO_OUTPUT_RAW).
+                # Ignore stale values: a value older than 3 s may not reflect the FC any more.
+                ch_pwm = self.trigger_raw if (current_time - self.last_trigger_rx_time) <= 3.0 else 0
 
-                if ch6 > 0:
+                if ch_pwm > 0:
                     # HIGH (> 1500) = UNLOCK, LOW (<= 1500) = LOCK
-                    target_state = 'unlock' if ch6 > 1500 else 'lock'
+                    target_state = 'unlock' if ch_pwm > 1500 else 'lock'
                     
                     if target_state != self.last_triggered_state and not self.sequence_active:
                         self.last_triggered_state = target_state
                         if target_state == 'unlock':
-                            print(f"[SERVO] Triggering UNLOCK sequence (Ch6/Servo6 Raw: {ch6} - HIGH)")
+                            print(f"[SERVO] Triggering UNLOCK sequence (SERVO{self.trigger_channel} PWM: {ch_pwm} - HIGH)")
                             threading.Thread(target=self.perform_unlocking, daemon=True, name="UnlockSequenceThread").start()
                         else:
-                            print(f"[SERVO] Triggering LOCK sequence (Ch6/Servo6 Raw: {ch6} - LOW)")
+                            print(f"[SERVO] Triggering LOCK sequence (SERVO{self.trigger_channel} PWM: {ch_pwm} - LOW)")
                             threading.Thread(target=self.perform_locking, daemon=True, name="LockSequenceThread").start()
                 
 

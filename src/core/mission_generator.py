@@ -33,11 +33,25 @@ MISSION_VALUE_LIMITS = {
     'NORMAL_CLIMB_SPEED': (0.5, 5.0),
     'FLY_SPEED': (0.0, 15.0),          # 0 = keep the flight controller's WPNAV_SPEED
     'DROP_DELAY': (0.0, 6.0),
-    'SERVO_NUM': (1, 16),
+    'SERVO_NUM': (9, 16),             # AUX outputs only: 1-8 carry the motors
     'LID_UNLOCK_PWM': (800, 2200),
     'LID_LOCK_PWM': (800, 2200),
 }
 MAX_DELIVERY_DISTANCE_M = 5000.0
+PAYLOAD_SERVO_CHANNEL_DEFAULT = 9
+
+
+def payload_servo_channel():
+    """FC output used as the payload lock/unlock signal (AUX 9-16, never a motor output)."""
+    try:
+        from core.config_manager import config_manager
+        channel = int(config_manager.get("PAYLOAD_SERVO_CHANNEL", PAYLOAD_SERVO_CHANNEL_DEFAULT))
+    except Exception:
+        channel = PAYLOAD_SERVO_CHANNEL_DEFAULT
+    if not 9 <= channel <= 16:
+        print(f"[MISSION GENERATOR] [WARNING] PAYLOAD_SERVO_CHANNEL={channel} is a motor/main output; using {PAYLOAD_SERVO_CHANNEL_DEFAULT}.")
+        channel = PAYLOAD_SERVO_CHANNEL_DEFAULT
+    return channel
 
 
 def validate_mission_values(values):
@@ -144,7 +158,7 @@ class DeliveryTemplate:
                 'NORMAL_CLIMB_SPEED': 2.5, # 2.5 m/s normal climb rate
                 'LID_UNLOCK_PWM': 1900,
                 'LID_LOCK_PWM': 1000,
-                'SERVO_NUM': 6,
+                'SERVO_NUM': payload_servo_channel(),
                 'DROP_DELAY': 5.0,
                 'FLY_SPEED': 0.0,
             }
@@ -216,7 +230,7 @@ class DeliveryTemplate:
                     values[k] = v
 
         if 'SERVO_NUM' not in values:
-            values['SERVO_NUM'] = 6
+            values['SERVO_NUM'] = payload_servo_channel()
 
         validate_mission_values(values)
         validate_route(home_location, delivery_location)
