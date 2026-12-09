@@ -101,6 +101,7 @@ from fc_log_service import start_log_services
 from core.mission_generator import DeliveryTemplate, LatLng
 from servo_controller import ServoController
 from rtsp_streamer import RTSPStreamer
+from link_stats import LinkStats
 from core.config_manager import config_manager
 
 # Backoff configuration for Firebase reconnections
@@ -1926,6 +1927,13 @@ try:
 except Exception as stream_err:
     rtsp_streamer = None
     print(f"[STREAMER] Could not start RTSP streamer: {stream_err}", flush=True)
+
+# Radio link statistics (WFB-ng) for the HUD; optional, video works without it.
+try:
+    link_stats = LinkStats()
+except Exception as link_err:
+    link_stats = None
+    print(f"[LINK STATS] Disabled: {link_err}", flush=True)
                 
 time_0 = time.time()
 
@@ -1966,21 +1974,39 @@ while True:
         # The tracker exposes the last frame so we don't open the camera twice.
         frame = getattr(aruco_tracker, "last_frame", None)
         if frame is not None:
+            def _fmt(value, spec, missing="--"):
+                # Telemetry values are None until the flight controller reports them
+                # (for example no battery connected); the HUD must never block the video.
+                try:
+                    return format(float(value), spec)
+                except (TypeError, ValueError):
+                    return missing
             try:
                 mode_str = getattr(getattr(vehicle, "mode", None), "name", "UNKNOWN")
                 armed_str = "ARMED" if getattr(vehicle, "armed", False) else "DISARMED"
                 alt_obj = getattr(getattr(vehicle, "location", None), "global_relative_frame", None)
-                alt_m = getattr(alt_obj, "alt", 0.0) if alt_obj else 0.0
+                alt_m = getattr(alt_obj, "alt", None) if alt_obj else None
                 batt_obj = getattr(vehicle, "battery", None)
-                batt_v = getattr(batt_obj, "voltage", 0.0) if batt_obj else 0.0
-                tag_str = f"LOCKED #72 (Z: {z_cm:.0f}cm)" if marker_found else "SEARCHING"
-                hud_text = f"{mode_str} | {armed_str} | ALT:{alt_m:.1f}m | BATT:{batt_v:.1f}V | {tag_str}"
+                batt_v = getattr(batt_obj, "voltage", None) if batt_obj else None
+                target_id = getattr(aruco_tracker, "id_to_find", None) or config_manager.get("PLND_TARGET_ID", "?")
+                tag_str = f"LOCKED #{target_id} (Z: {_fmt(z_cm, '.0f')}cm)" if marker_found else "SEARCHING"
+                hud_text = (f"{mode_str} | {armed_str} | ALT:{_fmt(alt_m, '.1f')}m | "
+                            f"BATT:{_fmt(batt_v, '.1f')}V | {tag_str}")
                 color = (0, 255, 0) if marker_found else (0, 165, 255)
                 cv2.putText(frame, hud_text, (25, 45), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2, cv2.LINE_AA)
-                if 'rtsp_streamer' in locals() and rtsp_streamer is not None:
+                if link_stats is not None:
+                    link_text, link_color = link_stats.hud_line()
+                    # Dark outline first so the line stays readable on bright backgrounds.
+                    cv2.putText(frame, link_text, (25, 78), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 4, cv2.LINE_AA)
+                    cv2.putText(frame, link_text, (25, 78), cv2.FONT_HERSHEY_SIMPLEX, 0.6, link_color, 2, cv2.LINE_AA)
+            except Exception as hud_err:
+                if time.time() - _loop_error_last_log > 5.0:
+                    print(f"[HUD] Overlay error (frame still streamed): {hud_err!r}", flush=True)
+            if rtsp_streamer is not None:
+                try:
                     rtsp_streamer.send_frame(frame)
-            except Exception:
-                pass
+                except Exception:
+                    pass
 
         if getattr(vehicle, "armed", False) and video_recorder is not None:
             try:

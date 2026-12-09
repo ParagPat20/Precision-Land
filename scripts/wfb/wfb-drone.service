@@ -1,0 +1,13 @@
+[Unit]
+Description=WFB-ng direct link (drone end): HUD video + IP tunnel over RTL8812EU
+After=network-online.target precision-land.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/home/jech/Precision-land/scripts/wfb/wfb_drone.sh
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
