@@ -103,6 +103,7 @@ from core.mission_generator import DeliveryTemplate, LatLng
 from servo_controller import ServoController
 from rtsp_streamer import RTSPStreamer
 from link_stats import LinkStats
+from pi_thermal import PiThermalMonitor
 from core.config_manager import config_manager
 
 # Backoff configuration for Firebase reconnections
@@ -1029,8 +1030,11 @@ def check_mission(command):
         except Exception:
             is_armed = True
         busy_reason = None
+        thermal_reason = pi_thermal.mission_block_reason() if pi_thermal is not None else None
         if is_armed:
             busy_reason = 'vehicle is armed'
+        elif thermal_reason:
+            busy_reason = thermal_reason
         elif not mission_busy_lock.acquire(blocking=False):
             busy_reason = 'another mission is still running'
         if busy_reason:
@@ -1232,6 +1236,8 @@ def status_publisher_thread():
             telemetry = build_telemetry_payload()
             if telemetry is not None:
                 status_payload['telemetry'] = telemetry
+            if pi_thermal is not None:
+                status_payload.update(pi_thermal.status_payload())
 
             status_ref.update(status_payload)
             # Silent publisher on success to prevent terminal log spam
@@ -1714,6 +1720,15 @@ led_controller.start()
 alarm_controller = DroneAlarmController()
 alarm_controller.start()
 
+# Pi temperature / throttling: buzzer warning above 80 C, shown on the HUD and in the app,
+# and new missions are refused while the Pi is throttling (see pi_thermal.py).
+try:
+    pi_thermal = PiThermalMonitor(on_overheat=lambda t: buzz('OVERHEAT'))
+    pi_thermal.start()
+except Exception as thermal_err:
+    pi_thermal = None
+    print(f"[THERMAL] Monitor disabled: {thermal_err}", flush=True)
+
 #--------------------------------------------------
 #-------------- SERVO CONTROLLER
 #--------------------------------------------------
@@ -2150,6 +2165,8 @@ while True:
                 tag_str = f"LOCKED #{target_id} (Z: {_fmt(z_cm, '.0f')}cm)" if marker_found else "SEARCHING"
                 hud_text = (f"{mode_str} | {armed_str} | ALT:{_fmt(alt_m, '.1f')}m | "
                             f"BATT:{_fmt(batt_v, '.1f')}V | {tag_str}")
+                if pi_thermal is not None:
+                    hud_text += f" | {pi_thermal.hud_text()}"
                 color = (0, 255, 0) if marker_found else (0, 165, 255)
                 cv2.putText(frame, hud_text, (25, 45), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2, cv2.LINE_AA)
                 if link_stats is not None:

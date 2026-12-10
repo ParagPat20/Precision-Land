@@ -335,6 +335,8 @@ BUZZER_CUES = {
     "COMMAND_REJECTED": [(_D5, .15), (0, .1), (_D5, .15)],              # two low buzzes
     "ARMED":            [(_C7, .1), (0, .08), (_C7, .1)],               # two high pips
     "DISARMED":         [(_C7, .1), (_C6, .3)],                         # high then low
+    "OVERHEAT":         [(_A6, .12), (_E6, .12), (_A6, .12), (_E6, .12),
+                         (_A6, .12), (_E6, .25)],                       # siren warble
 }
 
 
