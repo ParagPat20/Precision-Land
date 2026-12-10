@@ -93,8 +93,12 @@ fi
 
 # Video. Its receive stats (signal, loss, FEC) go back to the drone once a second through the
 # tunnel, where main.py draws them into the HUD (src/link_stats.py, UDP LINK_STATS_PORT).
+# Its per-second stats are also copied to RX_LOG for the watchdog's receive check.
+RX_LOG=/run/wfb-gs-rx.log
+: > "${RX_LOG}"
 wfb_rx -K "${KEY}" -i "${LINK_ID}" -p "${VIDEO_RADIO_PORT}" -c "${VIDEO_DEST}" -u "${VIDEO_OUT_PORT}" \
   -l 1000 "${IFACE}" \
+  | tee -a "${RX_LOG}" \
   | python3 "${HERE}/wfb_stats.py" --role down --dest "${DRONE_TUN_ADDR%/*}:${LINK_STATS_PORT}" --interval 1 &
 PIDS+=($!)
 
@@ -118,27 +122,48 @@ PIDS+=($!)
 echo "${LOG_TAG} link up: video -> ${VIDEO_DEST}:${VIDEO_OUT_PORT}, tunnel ${GS_TUN_ADDR}"
 
 # Watchdog. Over usbipd the card can stall silently: it stays "attached" but nothing is sent or
-# received, and wfb_tx reports every injected packet as dropped. The ground side always has
-# something to send, so new "packets dropped" lines in every 2 s check for 6 s means stalled, even
-# with the drone switched off. The driver's own tx/rx counters stay at 0 in monitor mode, so they
-# cannot be used. Exit code 3 asks the caller to reset the card.
+# received, and wfb_tx reports injected packets as dropped. wfb_tx prints one "packets dropped"
+# line per 10 s stats interval (-l 10000), and a healthy card drops nothing, so two such lines in
+# a row (no clean interval in between) means stalled, even with the drone switched off. The
+# driver's own tx/rx counters stay at 0 in monitor mode, so they cannot be used.
+# Exit code 3 asks the caller to reset the card.
 STAT="/sys/class/net/${IFACE}/statistics"
-stalled=0
+hits=0
+had_rx=0
+last_drop=0
+dr_prev=0
 while true; do
   for pid in "${PIDS[@]:0:4}"; do
     kill -0 "${pid}" 2>/dev/null || { echo "${LOG_TAG} a link process exited"; exit 1; }
   done
-  dr0=$(grep -c 'packets dropped' "${TX_LOG}" 2>/dev/null || true)
   sleep 2
   [[ -d "${STAT}" ]] || { echo "${LOG_TAG} ${IFACE} disappeared"; exit 3; }
-  dr1=$(grep -c 'packets dropped' "${TX_LOG}" 2>/dev/null || true)
-  if (( ${dr1:-0} > ${dr0:-0} )); then
-    stalled=$((stalled + 2))
-    if (( stalled >= 6 )); then
-      echo "${LOG_TAG} card stalled (no TX for ${stalled} s, packets dropped); exiting for a card reset"
+  dr=$(grep -c 'packets dropped' "${TX_LOG}" 2>/dev/null || true)
+  now=${SECONDS}
+  if (( ${dr:-0} > dr_prev )); then
+    # A gap longer than one stats interval means a clean interval came in between: start over.
+    if (( now - last_drop > 15 )); then hits=0; fi
+    hits=$((hits + 1)); last_drop=${now}
+    if (( hits >= 2 )); then
+      echo "${LOG_TAG} card stalled (TX dropping in ${hits} stats intervals in a row); exiting for a card reset"
       exit 3
     fi
-  else
-    stalled=0
   fi
+  dr_prev=${dr:-0}
+
+  # Receive-only stall: the card keeps "sending" without errors but hears nothing (seen
+  # 2026-12-10 over usbipd while the drone was transmitting normally). Once video has been
+  # received in this run, 15 s in a row with zero packets means a reset. If the drone was never
+  # heard (switched off), never restart for this, so there is no restart loop.
+  if (( had_rx == 0 )) && grep 'PKT' "${RX_LOG}" | awk '{split($3, f, ":"); if (f[1] > 0) found = 1} END {exit !found}'; then
+    had_rx=1
+  fi
+  if (( had_rx == 1 )) \
+     && (( $(grep -c 'PKT' "${RX_LOG}") >= 15 )) \
+     && grep 'PKT' "${RX_LOG}" | tail -n 15 | awk '{split($3, f, ":"); if (f[1] > 0) seen = 1} END {exit seen}'; then
+    echo "${LOG_TAG} card stopped receiving (no packets for 15 s after the link was up); exiting for a card reset"
+    exit 3
+  fi
+  # Keep the stats copy small; tee appends, so truncating in place is safe.
+  if (( $(stat -c %s "${RX_LOG}" 2>/dev/null || echo 0) > 2000000 )); then : > "${RX_LOG}"; fi
 done
