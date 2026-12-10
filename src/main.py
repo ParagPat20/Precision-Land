@@ -1922,7 +1922,11 @@ else:
 try:
     stream_w = camera_resolution[0] if 'camera_resolution' in locals() else 1280
     stream_h = camera_resolution[1] if 'camera_resolution' in locals() else 720
-    rtsp_streamer = RTSPStreamer(rtsp_url="rtsp://127.0.0.1:8554/cam", width=stream_w, height=stream_h, fps=30)
+    # The encoder must be told the real frame rate: frames arrive at the camera rate, so a
+    # higher declared rate would play the stream back slowed down and let latency build up.
+    stream_fps = min(int(config_manager.get("RTSP_FPS", args.fps)), int(args.fps))
+    rtsp_streamer = RTSPStreamer(rtsp_url="rtsp://127.0.0.1:8554/cam", width=stream_w, height=stream_h,
+                                 fps=stream_fps, bitrate=str(config_manager.get("RTSP_BITRATE", "2500k")))
     rtsp_streamer.start()
 except Exception as stream_err:
     rtsp_streamer = None

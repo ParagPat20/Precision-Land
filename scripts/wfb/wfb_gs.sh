@@ -98,9 +98,12 @@ wfb_rx -K "${KEY}" -i "${LINK_ID}" -p "${VIDEO_RADIO_PORT}" -c "${VIDEO_DEST}" -
   | python3 "${HERE}/wfb_stats.py" --role down --dest "${DRONE_TUN_ADDR%/*}:${LINK_STATS_PORT}" --interval 1 &
 PIDS+=($!)
 
-# IP tunnel.
+# IP tunnel. wfb_tx output is also copied to TX_LOG: the watchdog counts its "packets dropped" lines.
+TX_LOG=/run/wfb-gs-tx.log
+: > "${TX_LOG}"
 wfb_tx -K "${KEY}" -B "${BANDWIDTH}" -M "${MCS}" -S "${STBC}" -L "${LDPC}" -i "${LINK_ID}" \
-  -k "${TUN_FEC_K}" -n "${TUN_FEC_N}" -p "${TUN_DOWN_RADIO_PORT}" -u "${TUN_TX_PORT}" -l 10000 "${IFACE}" &
+  -k "${TUN_FEC_K}" -n "${TUN_FEC_N}" -p "${TUN_DOWN_RADIO_PORT}" -u "${TUN_TX_PORT}" -l 10000 "${IFACE}" \
+  > >(tee -a "${TX_LOG}") 2>&1 &
 PIDS+=($!)
 wfb_rx -K "${KEY}" -i "${LINK_ID}" -p "${TUN_UP_RADIO_PORT}" -c 127.0.0.1 -u "${TUN_RX_PORT}" \
   -l 10000 "${IFACE}" &
@@ -115,20 +118,21 @@ PIDS+=($!)
 echo "${LOG_TAG} link up: video -> ${VIDEO_DEST}:${VIDEO_OUT_PORT}, tunnel ${GS_TUN_ADDR}"
 
 # Watchdog. Over usbipd the card can stall silently: it stays "attached" but nothing is sent or
-# received, and every injected packet is dropped. The ground side always has something to send
-# (link stats and the MAVLink relay, every second), so "tx not moving while tx_dropped grows"
-# means stalled even when the drone is switched off. Exit code 3 asks the caller to reset the card.
+# received, and wfb_tx reports every injected packet as dropped. The ground side always has
+# something to send, so new "packets dropped" lines in every 2 s check for 6 s means stalled, even
+# with the drone switched off. The driver's own tx/rx counters stay at 0 in monitor mode, so they
+# cannot be used. Exit code 3 asks the caller to reset the card.
 STAT="/sys/class/net/${IFACE}/statistics"
 stalled=0
 while true; do
   for pid in "${PIDS[@]:0:4}"; do
     kill -0 "${pid}" 2>/dev/null || { echo "${LOG_TAG} a link process exited"; exit 1; }
   done
-  tx0=$(cat "${STAT}/tx_packets" 2>/dev/null || echo 0); dr0=$(cat "${STAT}/tx_dropped" 2>/dev/null || echo 0)
+  dr0=$(grep -c 'packets dropped' "${TX_LOG}" 2>/dev/null || true)
   sleep 2
   [[ -d "${STAT}" ]] || { echo "${LOG_TAG} ${IFACE} disappeared"; exit 3; }
-  tx1=$(cat "${STAT}/tx_packets"); dr1=$(cat "${STAT}/tx_dropped")
-  if (( tx1 == tx0 && dr1 > dr0 )); then
+  dr1=$(grep -c 'packets dropped' "${TX_LOG}" 2>/dev/null || true)
+  if (( ${dr1:-0} > ${dr0:-0} )); then
     stalled=$((stalled + 2))
     if (( stalled >= 6 )); then
       echo "${LOG_TAG} card stalled (no TX for ${stalled} s, packets dropped); exiting for a card reset"
