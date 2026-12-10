@@ -302,6 +302,16 @@ PARAM_DEFINITIONS: List[Dict[str, Any]] = [
         "description": "Target video encoding bitrate for RTSP stream (e.g., 2000k for 4G/5G cellular link)."
     },
     {
+        "name": "RTSP_RESOLUTION",
+        "category": "Streaming & Recording",
+        "default": "camera",
+        "type": "choice",
+        "options": ["camera", "1280x720", "960x540", "640x360"],
+        "unit": "WxH",
+        "env_var": "JECH_RTSP_RESOLUTION",
+        "description": "Size of the live HUD stream (and of flight recordings, which copy it). 'camera' sends the full camera size. The Pi 5 has no hardware video encoder, so a smaller size directly saves CPU and heat: 960x540 needs about 40% less encoding work than 1280x720. Marker detection always uses the full camera image."
+    },
+    {
         "name": "RECORD_ON_ARM_ENABLED",
         "category": "Streaming & Recording",
         "default": True,
@@ -316,7 +326,7 @@ PARAM_DEFINITIONS: List[Dict[str, Any]] = [
         "type": "int",
         "unit": "FPS",
         "env_var": "PL_RECORD_FPS",
-        "description": "Framerate for on-disk MP4 flight video recordings."
+        "description": "Framerate for on-disk flight recordings when they must be encoded separately (only if the live stream is unavailable). Normally recordings copy the live stream and use RTSP_FPS."
     },
     {
         "name": "RECORDINGS_DIR",

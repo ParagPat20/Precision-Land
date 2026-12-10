@@ -84,6 +84,7 @@ from os import path
 from collections import deque  # For rolling stability buffer
 from datetime import datetime
 import queue
+import subprocess
 from typing import Optional, Tuple
 
 from core.pymavlink_vehicle import MavlinkVehicle, VehicleMode, LocationGlobal, LocationGlobalRelative
@@ -286,6 +287,98 @@ class ArmedVideoRecorder:
                     print(f"[VIDEO] Write error: {e}")
         finally:
             self._close_writer()
+
+
+class StreamCopyRecorder:
+    """
+    Records the live HUD stream to disk while armed without encoding the video again.
+
+    The Pi 5 has no hardware video encoder, so ArmedVideoRecorder (a second software
+    encoder next to the stream's) costs a lot of CPU and heat in flight. This recorder
+    instead lets ffmpeg copy the already-compressed H.264 from MediaMTX into an MP4.
+    The recording therefore looks exactly like the live stream, HUD included.
+
+    Same interface as ArmedVideoRecorder (start / stop / submit / is_active / target_fps /
+    _thread). submit() is a no-op and target_fps is 0, so the main loop sends it no frames.
+    The MP4 is fragmented, so a power cut mid-flight still leaves a playable file.
+    """
+
+    def __init__(self, recordings_root_dir: str, drone_id: str, rtsp_url: str):
+        self.recordings_root_dir = recordings_root_dir
+        self.drone_id = drone_id
+        self.rtsp_url = rtsp_url
+        self.target_fps = 0.0
+        self._armed = False
+        self._stop_evt = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+
+    def is_active(self) -> bool:
+        return bool(self._armed) and self._thread is not None and self._thread.is_alive()
+
+    def start(self) -> None:
+        """Start recording in a background thread (idempotent, non-blocking)."""
+        if self.is_active():
+            return
+        os.makedirs(self.recordings_root_dir, exist_ok=True)
+        self._armed = True
+        self._stop_evt.clear()
+        self._thread = threading.Thread(target=self._run, name="armed-stream-recorder", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        """Request stop; the background thread finalises the file (non-blocking)."""
+        self._armed = False
+        self._stop_evt.set()
+
+    def submit(self, frame_bgr: np.ndarray) -> None:
+        """Frames are not needed: the stream is copied directly."""
+        return
+
+    def _new_path(self, part: int) -> str:
+        now = datetime.now()
+        target_dir = os.path.join(self.recordings_root_dir, now.strftime("%d%m%Y"))
+        os.makedirs(target_dir, exist_ok=True)
+        suffix = "" if part == 1 else f"_part{part}"
+        return os.path.join(target_dir, f"{self.drone_id}_{now.strftime('%H%M%S')}{suffix}.mp4")
+
+    def _run(self) -> None:
+        part = 0
+        while not self._stop_evt.is_set():
+            part += 1
+            path_out = self._new_path(part)
+            cmd = [
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                "-rtsp_transport", "tcp", "-i", self.rtsp_url,
+                "-an", "-c:v", "copy",
+                "-movflags", "+frag_keyframe+empty_moov+default_base_moof",
+                "-f", "mp4", path_out,
+            ]
+            try:
+                proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                        stderr=subprocess.DEVNULL)
+            except Exception as e:
+                print(f"[VIDEO] Could not start stream recorder: {e}", flush=True)
+                return
+            print(f"[VIDEO] Recording started (stream copy): {path_out}", flush=True)
+            # Wait for disarm, or for ffmpeg to end (stream restarted): then continue in a new part.
+            while not self._stop_evt.is_set() and proc.poll() is None:
+                self._stop_evt.wait(0.5)
+            if proc.poll() is None:
+                # 'q' makes ffmpeg finish the file cleanly; fall back to terminate/kill.
+                try:
+                    proc.stdin.write(b"q")
+                    proc.stdin.flush()
+                    proc.wait(timeout=5)
+                except Exception:
+                    try:
+                        proc.terminate()
+                        proc.wait(timeout=2)
+                    except Exception:
+                        proc.kill()
+                print(f"[VIDEO] Recording stopped: {path_out}", flush=True)
+            else:
+                print(f"[VIDEO] Stream recorder ended (stream restart?); continuing in a new part", flush=True)
+                self._stop_evt.wait(2.0)
 
 def build_telemetry_payload():
     """Build the latest telemetry snapshot for Firebase consumers."""
@@ -1639,9 +1732,12 @@ if args.no_record:
     print("[VIDEO] Automatic video recording is DISABLED by --no-record option.")
 else:
     _videos_dir = os.path.expanduser(os.environ.get("PL_VIDEOS_DIR", "~/Videos"))
-    video_recorder = ArmedVideoRecorder(
+    # Copy the live stream (no second encoder). Swapped for ArmedVideoRecorder below if the
+    # RTSP streamer cannot start.
+    video_recorder = StreamCopyRecorder(
         recordings_root_dir=os.path.join(_videos_dir, "Precision-Land"),
         drone_id=DRONE_ID,
+        rtsp_url=str(config_manager.get("RTSP_URL", "rtsp://127.0.0.1:8554/cam")),
     )
 
 battery_failsafe_active = False
@@ -1922,15 +2018,36 @@ else:
 try:
     stream_w = camera_resolution[0] if 'camera_resolution' in locals() else 1280
     stream_h = camera_resolution[1] if 'camera_resolution' in locals() else 720
+    # A smaller stream saves encoding CPU (no hardware encoder on the Pi 5); detection still
+    # uses the full camera image. The streamer scales each frame to this size.
+    _stream_res = str(config_manager.get("RTSP_RESOLUTION", "camera")).strip().lower()
+    if _stream_res not in ("", "camera"):
+        try:
+            _sw, _sh = (int(v) for v in _stream_res.split("x"))
+            if _sw > 0 and _sh > 0 and _sw <= stream_w and _sh <= stream_h:
+                stream_w, stream_h = _sw, _sh
+            else:
+                print(f"[STREAMER] RTSP_RESOLUTION {_stream_res} ignored (must not exceed the camera size)", flush=True)
+        except ValueError:
+            print(f"[STREAMER] RTSP_RESOLUTION '{_stream_res}' is not WxH; using the camera size", flush=True)
     # The encoder must be told the real frame rate: frames arrive at the camera rate, so a
     # higher declared rate would play the stream back slowed down and let latency build up.
     stream_fps = min(int(config_manager.get("RTSP_FPS", args.fps)), int(args.fps))
-    rtsp_streamer = RTSPStreamer(rtsp_url="rtsp://127.0.0.1:8554/cam", width=stream_w, height=stream_h,
+    rtsp_streamer = RTSPStreamer(rtsp_url=str(config_manager.get("RTSP_URL", "rtsp://127.0.0.1:8554/cam")),
+                                 width=stream_w, height=stream_h,
                                  fps=stream_fps, bitrate=str(config_manager.get("RTSP_BITRATE", "2500k")))
     rtsp_streamer.start()
 except Exception as stream_err:
     rtsp_streamer = None
     print(f"[STREAMER] Could not start RTSP streamer: {stream_err}", flush=True)
+
+# Without the live stream there is nothing to copy: record by encoding frames instead.
+if rtsp_streamer is None and isinstance(video_recorder, StreamCopyRecorder):
+    video_recorder = ArmedVideoRecorder(
+        recordings_root_dir=video_recorder.recordings_root_dir,
+        drone_id=DRONE_ID,
+    )
+    print("[VIDEO] Live stream unavailable; flight recordings will be encoded separately.", flush=True)
 
 # Radio link statistics (WFB-ng) for the HUD; optional, video works without it.
 try:
