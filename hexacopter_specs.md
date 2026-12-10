@@ -67,7 +67,7 @@ flowchart TD
         RPI -->|"UART"| LIDAR
         RPI -->|"USB 2.0 (High-Power)"| WIFI
         RPI -->|"USB 3.0"| LTE
-        RPI -->|"GPIO"| BUZZ
+        RPI -->|"GPIO 23 (pin 16)"| BUZZ
     end
 
     subgraph PROPULSION["🚀 4. Propulsion & Speed Control"]
@@ -92,7 +92,7 @@ flowchart TD
     PMU ==>|"22.2V DC Main Bus"| ESC
     UBEC ==>|"5.0V @ 7.0A Logic DC"| RPI
     XL ==>|"7.0V @ 5.0A Servo Rail"| SDRV
-    FC <==>|"MAVLink2 (921.6k baud)"| RPI
+    FC <==>|"MAVLink2 over Ethernet (UDP 14551)"| RPI
     FC -->|"PWM / OneShot (M1-M6)"| ESC
     RPI -->|"USB / UART Control"| SDRV
     FC -. "Arming Status Sync" .-> ESP
@@ -220,17 +220,25 @@ The propulsion architecture features six brushless outrunner motors and carbon f
 
 ### 5.2 Autopilot Serial Port Allocation Table
 
-| Port | Hardware UART | Protocol (`SERIALx_PROTOCOL`) | Assigned Device / Function | Configuration & Baud Rate |
+Read from the CUAV V6X parameters over USB on 2026-12-09 (ArduCopter, 1241 parameters; backup in `Gathered_Logs/fc_params_after_tempcal_20261209_all.parm`).
+
+| Port | Hardware UART (V6X connector) | Protocol (`SERIALx_PROTOCOL`) | Assigned Device / Function | Baud (`SERIALx_BAUD`) & Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| **SERIAL0** | USB | `1` (MAVLink1) | Ground Station USB Interface | Direct PC / Mission Planner bench connection |
-| **SERIAL1** | UART7 | Reserved / Auxiliary | Formerly ESP32 telemetry | Reserved for expansion; ESP32 now standalone LED driver |
-| **SERIAL2** | UART5 | `9` (Lidar / Rangefinder) | **Benewake TF-Luna LiDAR** | 115200 baud (`RNGFND1_TYPE = 20`) |
-| **SERIAL3** | USART1 | `5` (GPS) | **CUAV NEO V3 GNSS + Compass** | 115200 baud primary satellite navigation (`GPS_TYPE = 1`) |
-| **SERIAL4** | UART8 | `23` (RC In / CRSF) | **RadioMaster RP3 Diversity Rx** | 416666 baud ExpressLRS digital receiver link |
-| **SERIAL5** | USART2 | `2` (MAVLink2) | **Raspberry Pi 5 Companion** | 921600 baud high-throughput telemetry & control router |
-| **SERIAL6** | UART4 | User / Auxiliary | Auxiliary Serial Port | Spare logic UART |
-| **SERIAL7** | USART3 | Debug Console | ArduPilot System Debug | Hardware debugging and crash core output |
-| **SERIAL8** | USB Virtual | SLCAN Pass-through | DroneCAN / UAVCAN Tooling | CAN pass-through for PM08-CAN firmware maintenance |
+| **SERIAL0** | USB | `2` (MAVLink2) | Ground Station USB Interface | Bench connection (Windows COM5) |
+| **SERIAL1** | UART7 (TELEM1) | `2` (MAVLink2) | Not assigned to a known device | 115200; RTS/CTS auto (`BRD_SER1_RTSCTS = 2`) |
+| **SERIAL2** | UART5 (TELEM2) | `2` (MAVLink2) | Not assigned to a known device | 115200; RTS/CTS auto (`BRD_SER2_RTSCTS = 2`) |
+| **SERIAL3** | USART1 (GPS1) | `5` (GPS) | **CUAV NEO V3 GNSS** (+ IST8310 compass on I2C) | 230400 (`GPS1_TYPE = 1` auto, `GPS_AUTO_CONFIG = 1`) |
+| **SERIAL4** | UART8 (GPS2) | `16` (ESC Telemetry) | Nothing expected: the XRotor 40A OPTO ESCs have no telemetry wire | 115200. Set to `-1` unless a telemetry device is added |
+| **SERIAL5** | USART2 (TELEM3) | `23` (RC Input) | **RadioMaster RP3 Diversity Rx** (`RC_PROTOCOLS = 512`, CRSF only) | 57600 set; the CRSF driver switches to 416666 itself |
+| **SERIAL6** | UART4 (UART4 & I2C) | `9` (Rangefinder) | **Benewake TF-Luna LiDAR** | 115200 (`RNGFND1_TYPE = 27`, see 5.4) |
+| **SERIAL7** | USART3 (Debug) | `-1` (None) | Unused | — |
+| **SERIAL8** | USB virtual (2nd USB port) | `2` (MAVLink2) | Second USB MAVLink channel | Not SLCAN; set `CAN_SLCAN_CPORT` for CAN tooling |
+| **Ethernet** | ETH (`NET_ENABLE = 1`) | `NET_P1`: UDP server, MAVLink2 | **Raspberry Pi 5 Companion** (MAVProxy) | FC `192.168.144.14/24`, gateway `192.168.144.1`, UDP port `14551` |
+| **CAN1 / CAN2** | FDCAN1 / FDCAN2 | DroneCAN (`CAN_Dx_PROTOCOL = 1`) | **Holybro PM08-CAN** power monitor (`BATT_MONITOR = 8`) | 1 Mbit/s, FC node ID 10 |
+
+**Compasses:** internal **RM3100** (device ID 1122305, detected) and external **IST8310** in the NEO V3 (device ID 658953, `COMPASS_PRIO1_ID`; calibrated, but not detected on the bench because the GPS was unplugged).
+
+> ⚠️ **Live check on 2026-12-09:** the FC was off the drone (temperature calibration), so GPS, RC receiver, rangefinder, external compass and PM08 sent no data. Re-check every port once it is reinstalled.
 
 ### 5.3 Satellite Navigation & Compass (CUAV NEO V3)
 * **GNSS Engine:** u-blox M9N (Concurrent tracking of GPS, GLONASS, Galileo, BeiDou)
@@ -247,15 +255,16 @@ The propulsion architecture features six brushless outrunner motors and carbon f
 * **Distance Resolution:** 1 cm | **Field of View (FoV):** 2° conical
 * **Frame Rate:** 100 Hz (configurable from 1 Hz to 250 Hz)
 * **Mounting & Orientation:** Downward-facing on the forward underslung chin (`RNGFND1_ORIENT = 25`)
-* **ArduPilot Parameters:**
+* **ArduPilot Parameters (as set on the FC, 2026-12-09):**
   ```text
-  SERIAL2_PROTOCOL = 9       # Lidar / Rangefinder protocol
-  SERIAL2_BAUD     = 115     # 115200 baud rate
-  RNGFND1_TYPE     = 20      # Benewake TFmini / TF-Luna driver
-  RNGFND1_MIN_CM   = 20      # Minimum detection threshold (20 cm)
-  RNGFND1_MAX_CM   = 800     # Maximum detection threshold (800 cm)
+  SERIAL6_PROTOCOL = 9       # Lidar / Rangefinder protocol (UART4 port)
+  SERIAL6_BAUD     = 115     # 115200 baud rate
+  RNGFND1_TYPE     = 27      # Benewake TF03 driver; the TF-Luna's own driver is 20 (Benewake-Serial)
+  RNGFND1_MIN      = 0.01    # metres (the TF-Luna is only reliable from 0.20 m)
+  RNGFND1_MAX      = 7       # metres
   RNGFND1_ORIENT   = 25      # Downward orientation for precision landing & AGL hold
   ```
+  Both drivers read the same Benewake serial frame, but `RNGFND1_TYPE = 20` and `RNGFND1_MIN = 0.2` match the TF-Luna.
 
 ---
 
@@ -266,7 +275,7 @@ The propulsion architecture features six brushless outrunner motors and carbon f
 * **RAM:** 8 GB LPDDR4X-4267 SDRAM
 * **System Storage:** High-speed NVMe PCIe M.2 SSD + MicroSD failover
 * **Operating System:** Ubuntu Server 24.04 LTS / Raspberry Pi OS 64-bit (Linux Kernel 6.x) with ROS 2
-* **Inter-System MAVLink Bridge:** Connected to CUAV V6X `SERIAL5` @ 921,600 baud via `mavlink-router`
+* **Inter-System MAVLink Bridge:** Ethernet to the CUAV V6X (FC `192.168.144.14`, UDP 14551, MAVLink2). MAVProxy on the Pi fans it out to the autonomy stack (UDP 14555), the LAN and the WFB-ng tunnel (UDP 14550).
 * **UPS Buffer Power:** 500 mAh Li-Po buffer circuit preventing storage corruption during sudden battery disconnections
 
 ### 6.2 Intelligent Vision Sensor (Raspberry Pi AI Camera - Sony IMX500)
@@ -300,7 +309,7 @@ To ensure total RF isolation and prevent cross-channel interference, the platfor
 | Link Name | Operating Band | Protocol | Transmit Power | Primary Function | Operational Range |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **RadioMaster RP3** | **2.4 GHz** (ISM) | ExpressLRS (CRSF) | 100 mW Telemetry | Manual Pilot Control & Instant Kill Switch | 10+ km |
-| **BL-M8812EU2** | **5.8 GHz** (UNII-3 / Ch 149) | 802.11ac Hotspot / WFB-ng | **800 mW (29 dBm)** | Low-Latency HD Video & Local ROS 2 Data | 3–8+ km |
+| **BL-M8812EU2** | **5.8 GHz** (UNII-3 / Ch 165, 5825 MHz) | WFB-ng (monitor mode) | 14 dBm set (20 dBm once on a BEC; 29 dBm max) | Low-Latency HD Video & Local ROS 2 Data | 3–8+ km |
 | **CAPUF EC200U** | **Cellular LTE** | 4G Cat 1 (ZeroTier VPN) | 23 dBm (~200 mW) | Unlimited BVLOS Telemetry & Cloud Tracker | Global Cellular |
 
 ### 7.2 Manual Pilot Control Link (RadioMaster RP3)
@@ -308,12 +317,12 @@ To ensure total RF isolation and prevent cross-channel interference, the platfor
 * **Microcontroller & RF Core:** ESP8285 MCU + Semtech SX1280IMLTRT transceiver
 * **RF Front-End:** Dual Skyworks SE2431L Power Amplifiers / Low-Noise Amplifiers with integrated TCXO
 * **Antenna Setup:** Dual 65 mm dipole T-antennas mounted orthogonally on opposite arms
-* **Connection to Autopilot:** Wired to CUAV V6X `SERIAL4` running CRSF protocol (`SERIAL4_PROTOCOL = 23`)
+* **Connection to Autopilot:** Wired to CUAV V6X TELEM3 (`SERIAL5`) running RC input (`SERIAL5_PROTOCOL = 23`, `RC_PROTOCOLS = 512` CRSF)
 * **Ground Transmitter:** RadioMaster Pocket running EdgeTX with hall-sensor gimbals
 
 ### 7.3 High-Power 5GHz Digital Video & Telemetry (BL-M8812EU2)
 * **Module Chipset:** Realtek RTL8812EU-CG (High-performance 802.11a/n/ac 2T2R Dual-Stream WLAN)
-* **Frequency Range:** 5.150 GHz – 5.850 GHz (Locked to Channel 149 / 5745 MHz; completely avoids 2.4 GHz RC band)
+* **Frequency Range:** 5.150 GHz – 5.850 GHz (WFB-ng on Channel 165 / 5825 MHz, 20 MHz wide, since 2026-12-09: channels 149–161 are used by a nearby 80 MHz router; completely avoids the 2.4 GHz RC band)
 * **RF Output Power:** Up to **29 dBm (~800 mW)** continuous RF output
 * **Receiver Sensitivity:** -93 dBm @ 10 MHz BPSK; -71 dBm @ 80 MHz MCS9
 * **Bandwidth Options:** 10 MHz (Long-range +3dB budget mode), 20 MHz (Standard), 40 MHz, 80 MHz
@@ -366,6 +375,7 @@ To ensure total RF isolation and prevent cross-channel interference, the platfor
 
 ### 9.2 Acoustic Sound System & Lost Drone Beacon
 * **Hardware:** Piezo acoustic buzzer and active speaker module wired to Raspberry Pi 5 GPIO
+* **Buzzer Pin:** **GPIO 23 (BCM) = physical header pin 16**, ground on pin 14 or 20. The pin drives a MOSFET gate that switches the active piezo on and off; the buzzer is not powered from the pin. Set as `ALARM_PIN = board.D23` in `src/led_controller.py` (test script: `scripts/07_test_buzzer.py`)
 * **Functions:** Spoken arming/disarming voice announcements, battery failsafe chimes, obstacle proximity beeps, and high-decibel lost-drone beacon
 
 ---
