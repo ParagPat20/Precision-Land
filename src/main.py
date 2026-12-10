@@ -459,6 +459,7 @@ def telemetry_loop(cmd_ref):
                     'status': 'ABORTED',
                     'aborted_at': int(time.time() * 1000)
                 })
+                buzz('MISSION_ABORTED')
                 print("[ABORT] Mission aborted, returning to launch...")
                 return
             
@@ -489,6 +490,16 @@ def telemetry_loop(cmd_ref):
     
     mission_active_event.clear()  # Mark mission as inactive when loop exits
     print("[FIREBASE DEBUG] Telemetry loop ended")
+
+def buzz(cue):
+    """Play a buzzer cue (led_controller.BUZZER_CUES) if the alarm controller is running."""
+    ctrl = globals().get('alarm_controller')
+    if ctrl is not None:
+        try:
+            ctrl.play(cue)
+        except Exception as e:
+            print(f"[ALARM] Buzzer cue {cue} failed: {e}")
+
 
 def _send_with_optional_mission_type(send_fn, *args):
     try:
@@ -556,6 +567,7 @@ def execute_mission_logic(mission_items, cmd_ref):
                     'error': f'Takeoff blocked: Dock disconnected or scale reading uninitialized (PWM: {frozen_pwm} < 1400)'
                 })
                 # Release the lock so Dock can update again
+                buzz('MISSION_FAILED')
                 vehicle.set_servo(16, 1000)
                 return False
 
@@ -578,6 +590,7 @@ def execute_mission_logic(mission_items, cmd_ref):
                     'error': f'Takeoff blocked: Scale measured total weight ({total_weight:.2f}kg) exceeds 8.5kg safety limit'
                 })
                 # Release the lock so Dock can update again
+                buzz('MISSION_FAILED')
                 vehicle.set_servo(16, 1000)
                 return False
 
@@ -611,6 +624,7 @@ def execute_mission_logic(mission_items, cmd_ref):
                     'status': 'FAILED',
                     'error': 'Takeoff blocked: Dock release timeout (Dock did not HOME/Release in time)'
                 })
+                buzz('MISSION_FAILED')
                 vehicle.set_servo(16, 1000)
                 return False
 
@@ -804,6 +818,7 @@ def _run_mission_thread(command):
     time_diff = current_time - timestamp if timestamp > 0 else 9999999
     
     print(f"[FIREBASE DEBUG] ========== NEW MISSION RECEIVED ==========")
+    buzz('MISSION_RECEIVED')
     print(f"[FIREBASE DEBUG] Mission ID: {cmd_id}")
     print(f"[FIREBASE DEBUG] Timestamp: {timestamp} ({format_timestamp(timestamp) if timestamp > 0 else 'N/A'})")
     print(f"[FIREBASE DEBUG] Current Time: {current_time} ({format_timestamp(current_time)})")
@@ -818,6 +833,7 @@ def _run_mission_thread(command):
         print(f"[FIREBASE DEBUG] [REJECT] Mission {cmd_id} is STALE/INVALID ({time_diff/1000:.1f}s diff). Ignoring.")
         mission_active_event.clear()
         ref.update({'status': 'EXPIRED_STALE', 'error': f'Command timestamp stale/invalid ({time_diff/1000:.1f}s)'})
+        buzz('COMMAND_REJECTED')
         active_mission_ref = None
         return
 
@@ -829,6 +845,7 @@ def _run_mission_thread(command):
             print(f"[FIREBASE DEBUG] [ABORT] Mission {cmd_id} was aborted before processing.")
             mission_active_event.clear()
             ref.update({'status': 'ABORTED', 'aborted_at': int(time.time() * 1000)})
+            buzz('MISSION_ABORTED')
             active_mission_ref = None
             return
     except Exception as e:
@@ -860,6 +877,7 @@ def _run_mission_thread(command):
         print("[FIREBASE DEBUG] [ERROR] Invalid Target Location - missing lat/lng")
         mission_active_event.clear()
         ref.update({'status': 'FAILED', 'error': 'Invalid target location'})
+        buzz('MISSION_FAILED')
         active_mission_ref = None
         return
 
@@ -891,6 +909,7 @@ def _run_mission_thread(command):
         traceback.print_exc()
         mission_active_event.clear()
         ref.update({'status': 'FAILED', 'error': str(e)})
+        buzz('MISSION_FAILED')
         active_mission_ref = None
         return
     
@@ -898,12 +917,14 @@ def _run_mission_thread(command):
     if abort_event.is_set():
         print(f"[FIREBASE DEBUG] [ABORT] Mission {cmd_id} aborted before start.")
         ref.update({'status': 'ABORTED', 'aborted_at': int(time.time() * 1000)})
+        buzz('MISSION_ABORTED')
         active_mission_ref = None
         return
 
     # Update status to IN_PROGRESS
     print("[FIREBASE DEBUG] Updating Firebase status to IN_PROGRESS...")
     ref.update({'status': 'IN_PROGRESS', 'started_at': int(time.time() * 1000)})
+    buzz('MISSION_START')
     mission_active_event.set()  # Mark mission as active
     print("[FIREBASE DEBUG] Status updated to IN_PROGRESS")
     
@@ -931,6 +952,7 @@ def _run_mission_thread(command):
                 'completed_at': int(time.time() * 1000)
             })
             print(f"[FIREBASE DEBUG] Mission {cmd_id} COMPLETED")
+            buzz('MISSION_COMPLETE')
         else:
             mission_active_event.clear()  # Stop telemetry when mission fails
             ref.update({
@@ -938,6 +960,7 @@ def _run_mission_thread(command):
                 'failed_at': int(time.time() * 1000)
             })
             print(f"[FIREBASE DEBUG] Mission {cmd_id} FAILED")
+            buzz('MISSION_FAILED')
     except Exception as e:
         print(f"[FIREBASE DEBUG] Status update error: {e}")
         traceback.print_exc()
@@ -1012,6 +1035,7 @@ def check_mission(command):
             busy_reason = 'another mission is still running'
         if busy_reason:
             print(f"[FIREBASE] [REJECT] Mission {cmd_id} refused: {busy_reason}.")
+            buzz('COMMAND_REJECTED')
             try:
                 db.reference(f'missions/{DRONE_ID}/active_command').update({
                     'status': 'FAILED',
@@ -1060,6 +1084,7 @@ def check_mission(command):
                 'aborted_at': int(time.time() * 1000)
             })
             print("[FIREBASE] Updated active mission status to ABORTED")
+            buzz('MISSION_ABORTED')
         except Exception as e:
             print(f"[FIREBASE] Error updating abort status: {e}")
 
@@ -1270,6 +1295,7 @@ def handle_control_command(command):
         print(f"[CONTROL FAILSAFE] ==========================================\n")
         try:
             ctrl_ref.update({'status': 'EXPIRED_STALE', 'error': f'Command timestamp stale/invalid ({age_str})'})
+            buzz('COMMAND_REJECTED')
         except Exception as e:
             print(f"[CONTROL FAILSAFE] Error updating Firebase status: {e}")
         return
@@ -1282,6 +1308,7 @@ def handle_control_command(command):
     def _fail(reason):
         print(f"[CONTROL] [REJECTED] {cmd_type}: {reason}")
         ctrl_ref.update({'status': 'FAILED', 'error': reason})
+        buzz('COMMAND_REJECTED')
 
     try:
         # Remote ARM/TAKEOFF must never interfere with a delivery mission: they skip the
@@ -1301,6 +1328,7 @@ def handle_control_command(command):
             if vehicle.arm(timeout=5.0):
                 print("[CONTROL] [OK] Vehicle ARMED")
                 ctrl_ref.update({'status': 'EXECUTED'})
+                buzz('COMMAND_OK')
             else:
                 _fail('Arming refused or timed out (check pre-arm messages)')
 
@@ -1324,23 +1352,27 @@ def handle_control_command(command):
             vehicle.simple_takeoff(altitude)
             print(f"[CONTROL] [OK] Takeoff command sent (alt={altitude}m)")
             ctrl_ref.update({'status': 'EXECUTED'})
+            buzz('COMMAND_OK')
 
         elif cmd_type == 'MODE_CHANGE':
             mode = command.get('mode', '')
             if mode not in ALLOWED_MODES:
                 print(f"[CONTROL] [FAIL] Mode '{mode}' not allowed. Allowed: {ALLOWED_MODES}")
                 ctrl_ref.update({'status': 'FAILED', 'error': f'Mode {mode} not allowed'})
+                buzz('COMMAND_REJECTED')
                 return
             print(f"[CONTROL] Changing mode to {mode}...")
             if vehicle.set_mode(mode):
                 print(f"[CONTROL] [OK] Mode is now: {vehicle.mode.name}")
                 ctrl_ref.update({'status': 'EXECUTED'})
+                buzz('COMMAND_OK')
             else:
                 _fail(f'Flight controller did not switch to {mode} (now {vehicle.mode.name})')
 
         else:
             print(f"[CONTROL] [FAIL] Unknown command type: {cmd_type}")
             ctrl_ref.update({'status': 'FAILED', 'error': f'Unknown type: {cmd_type}'})
+            buzz('COMMAND_REJECTED')
 
     except Exception as e:
         print(f"[CONTROL] [ERROR] {e}")
@@ -1349,6 +1381,7 @@ def handle_control_command(command):
             ctrl_ref.update({'status': 'FAILED', 'error': str(e)})
         except Exception:
             pass
+        buzz('COMMAND_REJECTED')
 
     print(f"[CONTROL] ========== COMMAND END ==========")
 
@@ -2076,6 +2109,10 @@ last_recorded_ts = 0.0
 
 _loop_error_count = 0
 _loop_error_last_log = 0.0
+
+# Every service is up (FC link, camera, stream, Firebase listener): play the startup melody.
+print("[STARTUP] All services started", flush=True)
+buzz('STARTUP')
 
 while True:
     try:

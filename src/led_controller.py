@@ -77,6 +77,18 @@ class DroneLEDController(threading.Thread):
         self.box_indices = [15, 16, 17, 18, 19, 20]
 
     def set_state(self, new_state):
+        ground = [DroneLEDController.STATE_DISARMED]
+        with self.lock:
+            was = self.current_state
+        if was != new_state:
+            if was in ground and new_state == DroneLEDController.STATE_ARMED_GROUND:
+                self.play("ARMED")
+            elif new_state in ground and was in [DroneLEDController.STATE_ARMED_GROUND,
+                                                 DroneLEDController.STATE_FLYING,
+                                                 DroneLEDController.STATE_PRECISION_LAND,
+                                                 DroneLEDController.STATE_LAND,
+                                                 DroneLEDController.STATE_RTL]:
+                self.play("DISARMED")
         with self.lock:
             if self.current_state != new_state:
                 self.current_state = new_state
@@ -300,6 +312,89 @@ class DroneLEDController(threading.Thread):
 
 # --- Buzzer Alarm Controller ---
 ALARM_PIN = board.D23
+ALARM_GPIO = 23   # BCM number, physical header pin 16 (drives the buzzer through a MOSFET)
+
+# Note frequencies (Hz). The SFM-27 is an active buzzer: square-wave PWM at these
+# frequencies gates its own oscillator, which is what gives the notes their pitch.
+_C5, _D5, _E5, _G5, _A5 = 523, 587, 659, 784, 880
+_C6, _D6, _E6, _G6, _A6 = 1047, 1175, 1319, 1568, 1760
+_C7 = 2093
+
+# Sound cues: lists of (frequency in Hz, seconds). Frequency 0 is a rest.
+BUZZER_CUES = {
+    # Every service is up (FC link, camera, stream, Firebase): rising fanfare.
+    "STARTUP": [(_G5, .12), (_C6, .12), (_E6, .12), (_G6, .22), (0, .07),
+                (_E6, .12), (_G6, .12), (_C7, .45)],
+    "MISSION_RECEIVED": [(_C6, .09), (0, .05), (_G6, .14)],           # ding-dong up
+    "MISSION_START":    [(_C6, .1), (_E6, .1), (_G6, .1), (_C7, .3)],  # rising run
+    "MISSION_COMPLETE": [(_G6, .12), (_E6, .12), (_G6, .12), (0, .05),
+                         (_C7, .4)],                                    # cheerful
+    "MISSION_FAILED":   [(_A5, .3), (0, .08), (_D5, .55)],               # falling, sad
+    "MISSION_ABORTED":  [(_C7, .12), (_G6, .12), (_E6, .12), (_C6, .35)],  # falling run
+    "COMMAND_OK":       [(_G6, .08)],                                   # short chirp
+    "COMMAND_REJECTED": [(_D5, .15), (0, .1), (_D5, .15)],              # two low buzzes
+    "ARMED":            [(_C7, .1), (0, .08), (_C7, .1)],               # two high pips
+    "DISARMED":         [(_C7, .1), (_C6, .3)],                         # high then low
+}
+
+
+class _BuzzerPin:
+    """GPIO 23 through lgpio: plain on/off for the alarms and PWM tones for the cues."""
+
+    def __init__(self, gpio=ALARM_GPIO):
+        import lgpio
+        self._lg = lgpio
+        self.gpio = gpio
+        self.handle = None
+        self._pwm_on = False
+        last_err = None
+        # Pi 5 on current kernels: gpiochip0 is the RP1 header chip (older kernels: 4).
+        for chip in (0, 4):
+            try:
+                h = lgpio.gpiochip_open(chip)
+            except Exception as e:
+                last_err = e
+                continue
+            try:
+                lgpio.gpio_claim_output(h, gpio, 0)
+                self.handle = h
+                break
+            except Exception as e:
+                last_err = e
+                lgpio.gpiochip_close(h)
+        if self.handle is None:
+            raise RuntimeError(f"cannot claim GPIO {gpio}: {last_err}")
+
+    def _stop_pwm(self):
+        if self._pwm_on:
+            self._lg.tx_pwm(self.handle, self.gpio, 0, 0)
+            self._pwm_on = False
+
+    @property
+    def value(self):
+        return bool(self._lg.gpio_read(self.handle, self.gpio))
+
+    @value.setter
+    def value(self, on):
+        self._stop_pwm()
+        self._lg.gpio_write(self.handle, self.gpio, 1 if on else 0)
+
+    def tone(self, freq_hz):
+        """Square wave at freq_hz (0 = silent)."""
+        if freq_hz <= 0:
+            self.value = False
+            return
+        self._lg.tx_pwm(self.handle, self.gpio, float(freq_hz), 50.0)
+        self._pwm_on = True
+
+    def close(self):
+        try:
+            self.value = False
+            self._lg.gpio_free(self.handle, self.gpio)
+            self._lg.gpiochip_close(self.handle)
+        except Exception:
+            pass
+
 
 class DroneAlarmController(threading.Thread):
     def __init__(self):
@@ -314,15 +409,50 @@ class DroneAlarmController(threading.Thread):
         self.last_buzzer_reason = None
         self.lock = threading.Lock()
         self.failsafe_start_time = 0.0
-        
+        self.cue_queue = []          # names from BUZZER_CUES, played in order
+        self.last_cue = (None, 0.0)  # (name, time) to drop duplicates
+
         try:
-            import digitalio
-            self.buzzer = digitalio.DigitalInOut(ALARM_PIN)
-            self.buzzer.direction = digitalio.Direction.OUTPUT
-            self.buzzer.value = False
+            self.buzzer = _BuzzerPin(ALARM_GPIO)
         except Exception as e:
-            print(f"[ALARM] Error initializing Buzzer on GPIO 23: {e}")
+            print(f"[ALARM] Error initializing Buzzer on GPIO {ALARM_GPIO}: {e}")
             self.buzzer = None
+
+    def play(self, cue):
+        """Queue a named sound cue (see BUZZER_CUES). Alarms always take priority."""
+        if cue not in BUZZER_CUES:
+            print(f"[ALARM] Unknown buzzer cue: {cue}")
+            return
+        with self.lock:
+            now = time.time()
+            # Several code paths can report the same event (e.g. an abort): play it once.
+            if self.last_cue[0] == cue and now - self.last_cue[1] < 2.0:
+                return
+            self.last_cue = (cue, now)
+            if len(self.cue_queue) < 4:
+                self.cue_queue.append(cue)
+        print(f"[ALARM] Buzzer cue: {cue}")
+
+    def _alarm_active(self):
+        state = self.get_state()
+        if state == DroneLEDController.STATE_CRASH:
+            return True
+        if state in [DroneLEDController.STATE_FAILSAFE, DroneLEDController.STATE_BAT_FAILSAFE]:
+            return time.time() - self.failsafe_start_time < 10.0
+        return False
+
+    def _play_cue(self, cue):
+        """Play one cue; stops early if an alarm starts or the controller stops."""
+        for freq, dur in BUZZER_CUES[cue]:
+            if self.stop_event.is_set() or self._alarm_active():
+                break
+            self.buzzer.tone(freq)
+            end = time.time() + dur
+            while time.time() < end:
+                time.sleep(min(0.02, max(0.0, end - time.time())))
+        self.buzzer.value = False
+        self.buzzer_is_high = False
+        self.next_toggle_time = 0.0
 
     def set_state(self, new_state):
         with self.lock:
@@ -406,7 +536,15 @@ class DroneAlarmController(threading.Thread):
                     self._set_buzzer_reason("failsafe alarm - beeping timed out (10s reached)")
                     time.sleep(0.1)
 
-            # 3. Takeoff Sequence (5 seconds fast beep)
+            # 3. Sound cues (startup melody, mission events)
+            elif self.cue_queue:
+                with self.lock:
+                    cue = self.cue_queue.pop(0) if self.cue_queue else None
+                if cue:
+                    self._set_buzzer_reason(f"cue {cue}")
+                    self._play_cue(cue)
+
+            # 4. Takeoff Sequence (5 seconds fast beep)
             elif self.takeoff_until > now:
                 self._set_buzzer_reason("takeoff: 5 second fast beep window")
                 cycle_time = 0.2
@@ -416,7 +554,7 @@ class DroneAlarmController(threading.Thread):
                 self.next_toggle_time = 0.0
                 time.sleep(0.05)
 
-            # 4. Landing/RTL proximity beep (ALT < 4m, stops at < 0.8m)
+            # 5. Landing/RTL proximity beep (ALT < 4m, stops at < 0.8m)
             elif state in [DroneLEDController.STATE_PRECISION_LAND, DroneLEDController.STATE_LAND, DroneLEDController.STATE_RTL]:
                 alt = self.get_altitude()
                 if 0.8 <= alt < 4.0:
@@ -455,7 +593,25 @@ class DroneAlarmController(threading.Thread):
         if self.is_alive():
             self.join(timeout=1.0)
         if self.buzzer:
-            self.buzzer.value = False
+            self.buzzer.close()
+
+
+def run_buzzer_demo():
+    """Play every cue once. The drone service must be stopped first (it owns GPIO 23)."""
+    alarm = DroneAlarmController()
+    if alarm.buzzer is None:
+        return
+    alarm.start()
+    try:
+        for name in BUZZER_CUES:
+            print(f"Cue: {name}")
+            alarm.play(name)
+            while alarm.cue_queue or alarm.last_buzzer_reason == f"cue {name}":
+                time.sleep(0.05)
+            time.sleep(0.8)
+    finally:
+        alarm.stop()
+
 
 def run_test():
     # Helper to test the class independently
@@ -498,4 +654,8 @@ def run_test():
 if __name__ == "__main__":
     # If run directly, perform a test sequence
     # Need sudo to run this effectively on Pi
-    run_test()
+    import sys
+    if "--buzzer" in sys.argv:
+        run_buzzer_demo()
+    else:
+        run_test()
