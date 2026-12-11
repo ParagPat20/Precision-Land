@@ -1,15 +1,15 @@
 {
   "lock": {
-    "st1_pos": 1450,
-    "st2_pos": 3450,
+    "st1_pos": 1495,
+    "st2_pos": 3462,
     "st_speed": 2400,
     "st_acc": 50,
     "st_tol": 70,
     "st_threshold": 250,
-    "sc2_pos": 450,
-    "sc3_pos": 520,
-    "sc4_pos": 700,
-    "sc_speed": 1500
+    "sc3_pos": 516,
+    "sc4_pos": 691,
+    "sc_speed": 1500,
+    "sc2_pos": 450
   },
   "unlock": {
     "st1_pos": 4000,
@@ -17,9 +17,9 @@
     "st_speed": 2400,
     "st_acc": 50,
     "st_tol": 70,
-    "sc2_pos": 666,
-    "sc3_pos": 675,
-    "sc4_pos": 550,
-    "sc_speed": 1500
+    "sc3_pos": 681,
+    "sc4_pos": 492,
+    "sc_speed": 1500,
+    "sc2_pos": 666
   }
 }
