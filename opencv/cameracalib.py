@@ -187,9 +187,17 @@ if (nPatternFound > 1):
 
     mean_error /= len(objpoints)
     print("total error: ", mean_error)
+    rms = ret  # cv2.calibrateCamera returns the RMS reprojection error in pixels
+
+    # Board coverage and tilt: small, straight-on boards leave the focal length poorly defined.
+    w_img, h_img = image_size
+    areas = []
+    for pts in imgpoints:
+        xy = pts.reshape(-1, 2)
+        areas.append(np.ptp(xy[:, 0]) * np.ptp(xy[:, 1]) / (w_img * h_img) * 100)
+    tilts = [np.degrees(np.arccos(abs(cv2.Rodrigues(r)[0][2, 2]))) for r in rvecs]
 
     # ---- Sanity check against the IMX500 geometry
-    w_img, h_img = image_size
     scale = max(w_img / IMX500_FULL_W, h_img / IMX500_FULL_H)
     f_nominal = IMX500_FOCAL_MM / (IMX500_PIXEL_UM * 1e-3) * scale
     print("\n==== CHECK ====")
@@ -197,7 +205,12 @@ if (nPatternFound > 1):
     print(f"Focal length      : fx={mtx[0,0]:.1f}  fy={mtx[1,1]:.1f} px  (IMX500 nominal ~{f_nominal:.0f} px, "
           f"{(mtx[0,0]/f_nominal-1)*100:+.1f}%)")
     print(f"Principal point   : cx={mtx[0,2]:.1f}  cy={mtx[1,2]:.1f} px  (image centre {(w_img-1)/2:.1f}, {(h_img-1)/2:.1f})")
-    print(f"Reprojection error: {mean_error:.3f} px  ({'good' if mean_error < 0.5 else 'check the images'}: under 0.5 is good)")
+    print(f"Reprojection RMS  : {rms:.3f} px  ({'good' if rms < 0.3 else 'fair' if rms < 0.5 else 'poor'}: under 0.3 is good)")
+    print(f"Board area        : median {np.median(areas):.0f}% of the frame (want 25-60%)")
+    print(f"Board tilt        : median {np.median(tilts):.0f} deg, max {max(tilts):.0f} deg (want many views at 30-45 deg)")
+    if np.median(areas) < 20 or np.median(tilts) < 20:
+        print("WARNING: board too small or too straight-on in most images; the focal length is "
+              "poorly defined. Retake with the board closer and tilted.")
     if abs(mtx[0,0]/f_nominal - 1) > 0.10:
         print("WARNING: focal length is more than 10% from the IMX500 nominal value. Check that the "
               "snapshots were taken at the drone's resolution with save_snapshots.py.")
