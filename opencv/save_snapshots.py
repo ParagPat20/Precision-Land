@@ -20,6 +20,7 @@ Arguments:
     --rows <nRows>              default: 8 (inner corners of the 9x6-square board)
     --cols <nCols>              default: 5 (inner corners)
     --vflip / --hflip auto|on|off   default auto: same flip as the drone (CAM_VFLIP / CAM_HFLIP)
+    --keep                      keep earlier snapshots (default: delete them at start)
     --raspi                     Force Raspberry Pi camera mode
     --no-raspi                  Force OpenCV camera mode
 
@@ -66,6 +67,19 @@ def drone_camera_settings():
     except Exception as e:
         print(f"[CAMERA] Codebase params unavailable ({e}); using vflip=on, hflip=off.")
     return settings
+
+
+def clear_old_snapshots(folder, name):
+    """Delete snapshots (<name>_*.jpg) and the undistort preview left by an earlier session."""
+    old = glob.glob(os.path.join(folder, f"{name}_*.jpg"))
+    preview = os.path.join(folder, "calibresult.png")
+    if os.path.isfile(preview):
+        old.append(preview)
+    for f in old:
+        os.remove(f)
+    if old:
+        print(f"[SNAPSHOTS] Deleted {len(old)} old file(s) from {os.path.abspath(folder)} "
+              f"(use --keep to keep them)")
 
 
 def apply_flip(frame, vflip, hflip):
@@ -346,11 +360,17 @@ def main():
     parser.add_argument("--cols", default=5, type=int, help="Checkerboard INNER corners per column (default: 5)")
     parser.add_argument("--raspi", action="store_true", help="Force use of Raspberry Pi camera (Picamera2)")
     parser.add_argument("--no-raspi", action="store_true", help="Force use of OpenCV camera")
+    parser.add_argument("--keep", action="store_true",
+                        help="Keep earlier snapshots in the folder (default: delete them at start, so a "
+                             "calibration never mixes old and new photos)")
     parser.add_argument("--vflip", choices=["auto", "on", "off"], default="auto",
                         help="Vertical flip of saved frames (default auto: CAM_VFLIP, as the drone uses)")
     parser.add_argument("--hflip", choices=["auto", "on", "off"], default="auto",
                         help="Horizontal flip of saved frames (default auto: CAM_HFLIP)")
     args = parser.parse_args()
+
+    if not args.keep:
+        clear_old_snapshots(args.folder, args.name)
 
     cam_settings = drone_camera_settings()
     vflip = cam_settings["vflip"] if args.vflip == "auto" else args.vflip == "on"
