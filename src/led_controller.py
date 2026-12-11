@@ -1,5 +1,20 @@
 import time
 import threading
+
+try:
+    from core.config_manager import config_manager as _config
+except Exception:  # standalone use (e.g. the --buzzer demo run from another directory)
+    _config = None
+
+
+def buzzer_enabled():
+    """BUZZER_ENABLED from the WebTools parameters (default on)."""
+    if _config is None:
+        return True
+    try:
+        return bool(_config.get("BUZZER_ENABLED", True))
+    except Exception:
+        return True
 import board
 import neopixel
 
@@ -460,7 +475,7 @@ class DroneAlarmController(threading.Thread):
     def _play_cue(self, cue):
         """Play one cue; stops early if an alarm starts or the controller stops."""
         for freq, dur in BUZZER_CUES[cue]:
-            if self.stop_event.is_set() or self._alarm_active():
+            if self.stop_event.is_set() or self._alarm_active() or not buzzer_enabled():
                 break
             self.buzzer.tone(freq)
             end = time.time() + dur
@@ -520,6 +535,18 @@ class DroneAlarmController(threading.Thread):
             
             if not self.buzzer:
                 time.sleep(1)
+                continue
+
+            # Muted from WebTools (BUZZER_ENABLED): stay silent and drop pending sounds.
+            if not buzzer_enabled():
+                with self.lock:
+                    self.cue_queue.clear()
+                    self.takeoff_until = 0.0
+                self.buzzer.value = False
+                self.buzzer_is_high = False
+                self.next_toggle_time = 0.0
+                self._set_buzzer_reason("muted (BUZZER_ENABLED off)")
+                time.sleep(0.2)
                 continue
 
             # 1. Crash Alarm (Highest Priority)

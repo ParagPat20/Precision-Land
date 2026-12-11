@@ -577,6 +577,14 @@ PARAM_DEFINITIONS: List[Dict[str, Any]] = [
         "env_var": "JECH_FC_LOG_CACHE_DIR",
         "description": "Local directory where binary .bin DataFlash logs from the flight controller are saved."
     },
+    {
+        "name": "BUZZER_ENABLED",
+        "category": "System Services",
+        "default": True,
+        "type": "bool",
+        "env_var": "JECH_BUZZER_ENABLED",
+        "description": "Buzzer on GPIO 23 on/off, applied immediately. Off mutes everything: startup and mission tunes, arm/disarm, takeoff and landing beeps, overheat warning, and also the crash and failsafe alarms. Use it for bench work; turn it back on before flying."
+    },
 
     # -------------------------------------------------------------------------
     # 7. LOG TRANSFER & DOWNLOADING
