@@ -22,18 +22,29 @@ import cv2
 import glob
 import sys
 import argparse
+import shutil
+import time
+
+# Raspberry Pi AI Camera (Sony IMX500), for the sanity check of the result.
+IMX500_FOCAL_MM = 4.74
+IMX500_PIXEL_UM = 1.55
+IMX500_FULL_W, IMX500_FULL_H = 4056, 3040
+OPENCV_DIR = os.path.dirname(os.path.abspath(__file__))
 
 #---------------------- SET THE PARAMETERS
-nRows = 9
-nCols = 6
-dimension = 25 #- mm
+# Defaults match the printed board used for the drone camera: 9x6 squares = 8x5 INNER corners.
+# (OpenCV counts the inner corners where four squares meet, not the squares.)
+nRows = 8
+nCols = 5
+dimension = 25 #- mm, side of one square (only affects the board pose, not the calibration)
 
 workingFolder   = "./camera_01"
 imageType       = 'jpg'
 #------------------------------------------
 
-# termination criteria
-criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, dimension, 0.001)
+# --no-install: only write the result into the image folder, not where the drone loads it.
+install = "--no-install" not in sys.argv
+sys.argv = [a for a in sys.argv if a != "--no-install"]
 
 if len(sys.argv) < 6:
         print("\n Not enough inputs are provided. Using the default values.\n\n" \
@@ -44,10 +55,13 @@ else:
     nRows           = int(sys.argv[3])
     nCols           = int(sys.argv[4])
     dimension       = float(sys.argv[5])
+
+# termination criteria for the sub-pixel corner refinement
+criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 0.001)
     
 # prepare object points, like (0,0,0), (1,0,0), (2,0,0) ....,(6,5,0)
 objp = np.zeros((nRows*nCols,3), np.float32)
-objp[:,:2] = np.mgrid[0:nCols,0:nRows].T.reshape(-1,2)
+objp[:,:2] = np.mgrid[0:nCols,0:nRows].T.reshape(-1,2) * dimension  # mm
 
 # Arrays to store object points and image points from all the images.
 objpoints = [] # 3d point in real world space
@@ -55,7 +69,7 @@ imgpoints = [] # 2d points in image plane.
 
 if '-h' in sys.argv or '--h' in sys.argv:
     print("\n IMAGE CALIBRATION GIVEN A SET OF IMAGES")
-    print(" call: python cameracalib.py <folder> <image type> <num rows (9)> <num cols (6)> <cell dimension (25)>")
+    print(" call: python cameracalib.py <folder> <image type> <inner corners rows (8)> <inner corners cols (5)> <square mm (25)> [--no-install]")
     print("\n The script will look for every image in the provided folder and will show the pattern found." \
           " User can skip the image pressing ESC or accepting the image with RETURN. " \
           " At the end the end the following files are created:" \
@@ -78,6 +92,7 @@ if len(images) < 9:
 else:
     nPatternFound = 0
     imgNotGood = images[1]
+    image_size = None
 
     for fname in images:
         if 'calibresult' in fname: continue
@@ -86,6 +101,11 @@ else:
         gray    = cv2.cvtColor(img,cv2.COLOR_BGR2GRAY)
 
         print("Reading image ", fname)
+        if image_size is None:
+            image_size = gray.shape[::-1]
+        elif gray.shape[::-1] != image_size:
+            print(f"  Skipped: size {gray.shape[::-1]} differs from {image_size}")
+            continue
 
         # Find the chess board corners
         ret, corners = cv2.findChessboardCorners(gray, (nCols,nRows),None)
@@ -127,7 +147,10 @@ except Exception:
 
 if (nPatternFound > 1):
     print("Found %d good images" % (nPatternFound))
-    ret, mtx, dist, rvecs, tvecs = cv2.calibrateCamera(objpoints, imgpoints, gray.shape[::-1],None,None)
+    # k3 is fixed at 0: with a moderate field of view it is not observable from board images
+    # and fitting it tends to give large, unstable values that hurt accuracy at the edges.
+    ret, mtx, dist, rvecs, tvecs = cv2.calibrateCamera(objpoints, imgpoints, image_size, None, None,
+                                                       flags=cv2.CALIB_FIX_K3)
 
     # Undistort an image
     img = cv2.imread(imgNotGood)
@@ -162,7 +185,35 @@ if (nPatternFound > 1):
         error = cv2.norm(imgpoints[i],imgpoints2, cv2.NORM_L2)/len(imgpoints2)
         mean_error += error
 
-    print("total error: ", mean_error/len(objpoints))
+    mean_error /= len(objpoints)
+    print("total error: ", mean_error)
+
+    # ---- Sanity check against the IMX500 geometry
+    w_img, h_img = image_size
+    scale = max(w_img / IMX500_FULL_W, h_img / IMX500_FULL_H)
+    f_nominal = IMX500_FOCAL_MM / (IMX500_PIXEL_UM * 1e-3) * scale
+    print("\n==== CHECK ====")
+    print(f"Image size        : {w_img}x{h_img}")
+    print(f"Focal length      : fx={mtx[0,0]:.1f}  fy={mtx[1,1]:.1f} px  (IMX500 nominal ~{f_nominal:.0f} px, "
+          f"{(mtx[0,0]/f_nominal-1)*100:+.1f}%)")
+    print(f"Principal point   : cx={mtx[0,2]:.1f}  cy={mtx[1,2]:.1f} px  (image centre {(w_img-1)/2:.1f}, {(h_img-1)/2:.1f})")
+    print(f"Reprojection error: {mean_error:.3f} px  ({'good' if mean_error < 0.5 else 'check the images'}: under 0.5 is good)")
+    if abs(mtx[0,0]/f_nominal - 1) > 0.10:
+        print("WARNING: focal length is more than 10% from the IMX500 nominal value. Check that the "
+              "snapshots were taken at the drone's resolution with save_snapshots.py.")
+
+    # ---- Install where the drone loads it (main.py load_camera_intrinsics)
+    if install:
+        stamp = time.strftime("%Y%m%d_%H%M%S")
+        for kind, data in (("cameraMatrix", mtx), ("cameraDistortion", dist)):
+            dest = os.path.join(OPENCV_DIR, f"{kind}_imx500_{w_img}x{h_img}.txt")
+            if os.path.isfile(dest):
+                backup = dest.replace(".txt", f".bak_{stamp}.txt")
+                shutil.copy2(dest, backup)
+                print(f"Old file backed up: {backup}")
+            np.savetxt(dest, data, delimiter=',')
+            print(f"Installed for the drone: {dest}")
+        print("Restart the drone software to use the new calibration.")
 
 else:
     print("In order to calibrate you need at least 9 good pictures... try again")

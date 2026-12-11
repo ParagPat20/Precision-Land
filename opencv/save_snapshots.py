@@ -17,8 +17,9 @@ Arguments:
     --dheight <height px>       default: 720 (or 0 for camera native)
     --device <index>            default: 0
     --fps <fps>                 default: 30
-    --rows <nRows>              default: 9 (inner corners for checkerboard)
-    --cols <nCols>              default: 6 (inner corners for checkerboard)
+    --rows <nRows>              default: 8 (inner corners of the 9x6-square board)
+    --cols <nCols>              default: 5 (inner corners)
+    --vflip / --hflip auto|on|off   default auto: same flip as the drone (CAM_VFLIP / CAM_HFLIP)
     --raspi                     Force Raspberry Pi camera mode
     --no-raspi                  Force OpenCV camera mode
 
@@ -51,6 +52,33 @@ __author__ = "Parag"
 __date__ = "16/10/2025 (Updated 28/10/2026)"
 
 
+def drone_camera_settings():
+    """Flip, frame rate and size the drone's tracker uses (codebase params), so snapshots
+    match the frames the calibration is applied to."""
+    settings = {"vflip": True, "hflip": False, "fps": 30, "resolution": "1280x720"}
+    try:
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
+        from core.config_manager import config_manager
+        settings["vflip"] = bool(config_manager.get("CAM_VFLIP", True))
+        settings["hflip"] = bool(config_manager.get("CAM_HFLIP", False))
+        settings["fps"] = int(config_manager.get("CAM_FPS", 30))
+        settings["resolution"] = str(config_manager.get("CAM_RESOLUTION", "1280x720"))
+    except Exception as e:
+        print(f"[CAMERA] Codebase params unavailable ({e}); using vflip=on, hflip=off.")
+    return settings
+
+
+def apply_flip(frame, vflip, hflip):
+    """Same flip as ArucoSingleTracker (opencv/lib_aruco_pose.py)."""
+    if vflip and hflip:
+        return cv2.flip(frame, -1)
+    if vflip:
+        return cv2.flip(frame, 0)
+    if hflip:
+        return cv2.flip(frame, 1)
+    return frame
+
+
 def try_load_calibration(folder="."):
     """Attempts to find and load camera matrix and distortion coefficients."""
     search_dirs = [folder, ".", os.path.dirname(__file__)]
@@ -74,7 +102,8 @@ def try_load_calibration(folder="."):
     return matrix, distortion
 
 
-def save_snaps_picamera2(width=0, height=0, name="snapshot", folder=".", board_shape=(9, 6)):
+def save_snaps_picamera2(width=0, height=0, name="snapshot", folder=".", board_shape=(9, 6),
+                         vflip=False, hflip=False, fps=30):
     """Save snapshots using Raspberry Pi camera (Picamera2 library)"""
     try:
         if not os.path.exists(folder):
@@ -82,7 +111,14 @@ def save_snaps_picamera2(width=0, height=0, name="snapshot", folder=".", board_s
 
         cam = Picamera2()
         if width > 0 and height > 0:
-            config = cam.create_preview_configuration(main={"size": (int(width), int(height))})
+            # Same configuration as the drone's tracker, so libcamera picks the same sensor
+            # mode and crop (a different crop would change the calibration).
+            frame_us = int(1_000_000 / max(1, int(fps)))
+            config = cam.create_preview_configuration(
+                main={"size": (int(width), int(height)), "format": "BGR888"},
+                controls={"FrameDurationLimits": (frame_us, frame_us)},
+                buffer_count=4,
+            )
             cam.configure(config)
             eff_w, eff_h = int(width), int(height)
             print(f"[CAMERA] Setting Picamera2 resolution to {eff_w}x{eff_h}")
@@ -109,11 +145,17 @@ def save_snaps_picamera2(width=0, height=0, name="snapshot", folder=".", board_s
 
         fileName = "%s/%s_%d_%d_" % (folder, name, eff_w, eff_h)
         print("Using Raspberry Pi Camera (Picamera2)")
+        print(f"[CAMERA] Flip like the drone: vflip={'on' if vflip else 'off'}, hflip={'on' if hflip else 'off'}")
+        try:
+            print(f"[CAMERA] Sensor mode: {cam.camera_configuration().get('sensor', {})}, "
+                  f"ScalerCrop: {cam.capture_metadata().get('ScalerCrop')}")
+        except Exception:
+            pass
         print("Controls: 's' to save, 'c' toggle checkerboard preview, 'u' toggle undistort, 'q' to quit")
 
         while True:
-            rgb = cam.capture_array()
-            frame = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+            # Same colour handling and flip as the tracker's capture loop.
+            frame = apply_flip(cv2.cvtColor(cam.capture_array(), cv2.COLOR_BGR2RGB), vflip, hflip)
             display_frame = frame.copy()
 
             # Live checkerboard detection preview
@@ -300,11 +342,19 @@ def main():
     parser.add_argument("--dwidth", default=1280, type=int, help="Requested width px (default: 1280, 0 for native)")
     parser.add_argument("--dheight", default=720, type=int, help="Requested height px (default: 720, 0 for native)")
     parser.add_argument("--fps", default=30, type=int, help="Target framerate (default: 30)")
-    parser.add_argument("--rows", default=9, type=int, help="Checkerboard inner rows (default: 9)")
-    parser.add_argument("--cols", default=6, type=int, help="Checkerboard inner cols (default: 6)")
+    parser.add_argument("--rows", default=8, type=int, help="Checkerboard INNER corners per row (default: 8, the drone's 9x6-square board)")
+    parser.add_argument("--cols", default=5, type=int, help="Checkerboard INNER corners per column (default: 5)")
     parser.add_argument("--raspi", action="store_true", help="Force use of Raspberry Pi camera (Picamera2)")
     parser.add_argument("--no-raspi", action="store_true", help="Force use of OpenCV camera")
+    parser.add_argument("--vflip", choices=["auto", "on", "off"], default="auto",
+                        help="Vertical flip of saved frames (default auto: CAM_VFLIP, as the drone uses)")
+    parser.add_argument("--hflip", choices=["auto", "on", "off"], default="auto",
+                        help="Horizontal flip of saved frames (default auto: CAM_HFLIP)")
     args = parser.parse_args()
+
+    cam_settings = drone_camera_settings()
+    vflip = cam_settings["vflip"] if args.vflip == "auto" else args.vflip == "on"
+    hflip = cam_settings["hflip"] if args.hflip == "auto" else args.hflip == "on"
 
     board_shape = (args.rows, args.cols)
 
@@ -326,7 +376,8 @@ def main():
         use_raspi = False
 
     if use_raspi:
-        save_snaps_picamera2(width=args.dwidth, height=args.dheight, name=args.name, folder=args.folder, board_shape=board_shape)
+        save_snaps_picamera2(width=args.dwidth, height=args.dheight, name=args.name, folder=args.folder,
+                             board_shape=board_shape, vflip=vflip, hflip=hflip, fps=cam_settings["fps"])
     else:
         save_snaps_opencv(device=args.device, width=args.dwidth, height=args.dheight, fps=args.fps,
                           name=args.name, folder=args.folder, raspi=args.raspi, board_shape=board_shape)
