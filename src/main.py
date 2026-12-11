@@ -1654,6 +1654,37 @@ def camera_to_uav(x_cam, y_cam, z_cam):
 
     return x_uav, y_uav, z_uav
 
+def draw_steer_dial(frame, fwd_cm, right_cm, full_scale_cm=50.0, on_target_cm=5.0):
+    """Dial on the right of the video: the drone seen from above, nose up, and an arrow to the
+    target = the way precision landing moves the drone (body frame, independent of the picture)."""
+    h, w = frame.shape[:2]
+    r = int(min(w, h) * 0.11)
+    cx, cy = w - r - 25, h // 2
+    overlay = frame.copy()
+    cv2.circle(overlay, (cx, cy), r + 8, (0, 0, 0), -1)
+    cv2.addWeighted(overlay, 0.45, frame, 0.55, 0, frame)
+    cv2.circle(frame, (cx, cy), r, (200, 200, 200), 1, cv2.LINE_AA)
+    cv2.circle(frame, (cx, cy), max(3, int(r * on_target_cm / full_scale_cm)), (0, 255, 0), 1, cv2.LINE_AA)
+    # Drone: small triangle, nose up.
+    s = max(6, r // 6)
+    tri = np.array([[cx, cy - s], [cx - int(s * 0.7), cy + int(s * 0.7)], [cx + int(s * 0.7), cy + int(s * 0.7)]], np.int32)
+    cv2.fillPoly(frame, [tri], (255, 255, 255), cv2.LINE_AA)
+    cv2.putText(frame, "NOSE", (cx - 22, cy - r - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1, cv2.LINE_AA)
+    dist = math.hypot(fwd_cm, right_cm)
+    if dist <= on_target_cm:
+        color, label = (0, 255, 0), "ON TARGET"
+    else:
+        color = (0, 255, 255)
+        k = min(1.0, dist / full_scale_cm) * r / dist
+        tip = (int(cx + right_cm * k), int(cy - fwd_cm * k))
+        cv2.arrowedLine(frame, (cx, cy), tip, (0, 0, 0), 6, cv2.LINE_AA, tipLength=0.3)
+        cv2.arrowedLine(frame, (cx, cy), tip, color, 3, cv2.LINE_AA, tipLength=0.3)
+        label = f"{dist:.0f} cm"
+    (tw, _), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 2)
+    cv2.putText(frame, label, (cx - tw // 2, cy + r + 26), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 0, 0), 4, cv2.LINE_AA)
+    cv2.putText(frame, label, (cx - tw // 2, cy + r + 26), cv2.FONT_HERSHEY_SIMPLEX, 0.55, color, 2, cv2.LINE_AA)
+
+
 def marker_position_to_angle(x_uav, y_uav, z_uav):
     """
     Converts 3D body position (cm) to MAVLink LANDING_TARGET angles (radians).
@@ -2201,6 +2232,7 @@ while True:
                         fx_cm, fy_cm, _ = camera_to_uav(x_cm, y_cm, z_cm)
                         tag_str += (f" | GO {'FWD' if fx_cm >= 0 else 'BACK'} {abs(fx_cm):.0f} "
                                     f"{'RIGHT' if fy_cm >= 0 else 'LEFT'} {abs(fy_cm):.0f}")
+                        draw_steer_dial(frame, fx_cm, fy_cm)
                     except Exception:
                         pass
                 hud_text = (f"{mode_str} | {armed_str} | ALT:{_fmt(alt_m, '.1f')}m | "
