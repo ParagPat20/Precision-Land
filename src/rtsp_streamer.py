@@ -17,12 +17,17 @@ import numpy as np
 logger = logging.getLogger("RTSPStreamer")
 
 class RTSPStreamer:
-    def __init__(self, rtsp_url="rtsp://127.0.0.1:8554/cam", width=1280, height=720, fps=30, bitrate="2500k"):
+    def __init__(self, rtsp_url="rtsp://127.0.0.1:8554/cam", width=1280, height=720, fps=30, bitrate="2500k",
+                 intra_refresh=True):
         self.rtsp_url = rtsp_url
         self.width = int(width)
         self.height = int(height)
         self.fps = int(fps)
         self.bitrate = bitrate
+        # Rolling keyframes: each frame refreshes a column of the picture instead of one full
+        # keyframe per second, so damage from lost radio packets clears as a sweep and there
+        # are no keyframe-sized bursts on the link.
+        self.intra_refresh = bool(intra_refresh)
         
         # Maxsize=2 ensures old frames are dropped immediately if encoding or network backs up
         self.frame_queue = queue.Queue(maxsize=2)
@@ -82,6 +87,7 @@ class RTSPStreamer:
             "-maxrate", "3000k",
             "-bufsize", "500k",
             "-g", str(self.fps),
+            *(["-x264-params", "intra-refresh=1"] if self.intra_refresh else []),
             "-f", "rtsp",
             "-rtsp_transport", "tcp",
             self.rtsp_url

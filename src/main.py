@@ -2084,7 +2084,8 @@ try:
     stream_fps = min(int(config_manager.get("RTSP_FPS", args.fps)), int(args.fps))
     rtsp_streamer = RTSPStreamer(rtsp_url=str(config_manager.get("RTSP_URL", "rtsp://127.0.0.1:8554/cam")),
                                  width=stream_w, height=stream_h,
-                                 fps=stream_fps, bitrate=str(config_manager.get("RTSP_BITRATE", "2500k")))
+                                 fps=stream_fps, bitrate=str(config_manager.get("RTSP_BITRATE", "2500k")),
+                                 intra_refresh=bool(config_manager.get("RTSP_INTRA_REFRESH", True)))
     rtsp_streamer.start()
 except Exception as stream_err:
     rtsp_streamer = None

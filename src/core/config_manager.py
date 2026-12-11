@@ -302,6 +302,14 @@ PARAM_DEFINITIONS: List[Dict[str, Any]] = [
         "description": "Target video encoding bitrate for RTSP stream (e.g., 2000k for 4G/5G cellular link)."
     },
     {
+        "name": "RTSP_INTRA_REFRESH",
+        "category": "Streaming & Recording",
+        "default": True,
+        "type": "bool",
+        "env_var": "JECH_RTSP_INTRA_REFRESH",
+        "description": "Rolling keyframes (x264 intra-refresh): each frame refreshes a strip of the picture, so grey blocks from lost radio packets clear within a second and the stream has no keyframe bursts. Off sends one full keyframe per second. Applies after the drone service restarts."
+    },
+    {
         "name": "RTSP_RESOLUTION",
         "category": "Streaming & Recording",
         "default": "camera",
