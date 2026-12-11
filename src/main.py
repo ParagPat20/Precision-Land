@@ -2195,6 +2195,14 @@ while True:
                 else:
                     target_id = getattr(aruco_tracker, "id_to_find", None) or config_manager.get("PLND_TARGET_ID", "?")
                     tag_str = f"LOCKED #{target_id} (Z: {_fmt(z_cm, '.0f')}cm)" if marker_found else "SEARCHING"
+                if marker_found:
+                    # Where the target is from the drone = the way precision landing will move it.
+                    try:
+                        fx_cm, fy_cm, _ = camera_to_uav(x_cm, y_cm, z_cm)
+                        tag_str += (f" | GO {abs(fx_cm):.0f}cm {'FWD' if fx_cm >= 0 else 'BACK'} "
+                                    f"{abs(fy_cm):.0f}cm {'RIGHT' if fy_cm >= 0 else 'LEFT'}")
+                    except Exception:
+                        pass
                 hud_text = (f"{mode_str} | {armed_str} | ALT:{_fmt(alt_m, '.1f')}m | "
                             f"BATT:{_fmt(batt_v, '.1f')}V | {tag_str}")
                 if pi_thermal is not None:
