@@ -2191,7 +2191,7 @@ while True:
                 pad = getattr(aruco_tracker, "pad_info", None) if getattr(aruco_tracker, "pad", None) else None
                 if pad is not None:
                     tag_str = (f"PAD {pad['stage']} {','.join(str(i) for i in pad['used'])} "
-                               f"(Z: {_fmt(z_cm, '.0f')}cm HDG {pad['heading_deg']:+.0f})") if marker_found and pad else "SEARCHING PAD"
+                               f"Z{_fmt(z_cm, '.0f')}cm HDG{pad['heading_deg']:+.0f}") if marker_found and pad else "SEARCHING PAD"
                 else:
                     target_id = getattr(aruco_tracker, "id_to_find", None) or config_manager.get("PLND_TARGET_ID", "?")
                     tag_str = f"LOCKED #{target_id} (Z: {_fmt(z_cm, '.0f')}cm)" if marker_found else "SEARCHING"
@@ -2199,8 +2199,8 @@ while True:
                     # Where the target is from the drone = the way precision landing will move it.
                     try:
                         fx_cm, fy_cm, _ = camera_to_uav(x_cm, y_cm, z_cm)
-                        tag_str += (f" | GO {abs(fx_cm):.0f}cm {'FWD' if fx_cm >= 0 else 'BACK'} "
-                                    f"{abs(fy_cm):.0f}cm {'RIGHT' if fy_cm >= 0 else 'LEFT'}")
+                        tag_str += (f" | GO {'FWD' if fx_cm >= 0 else 'BACK'} {abs(fx_cm):.0f} "
+                                    f"{'RIGHT' if fy_cm >= 0 else 'LEFT'} {abs(fy_cm):.0f}")
                     except Exception:
                         pass
                 hud_text = (f"{mode_str} | {armed_str} | ALT:{_fmt(alt_m, '.1f')}m | "
