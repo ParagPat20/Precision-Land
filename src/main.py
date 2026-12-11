@@ -1810,6 +1810,7 @@ def led_state_updater():
             except Exception:
                 alt = 0.0
             alarm_controller.set_altitude(alt)
+            alarm_controller.set_mode(getattr(getattr(vehicle, "mode", None), "name", ""))
 
             #--------------------------------------------------
             #-------------- LED CONTROL UPDATE (independent loop)

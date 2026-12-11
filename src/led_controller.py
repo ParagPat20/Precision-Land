@@ -340,6 +340,11 @@ BUZZER_CUES = {
 }
 
 
+# Manual test-flying modes: no takeoff or landing-proximity beeps here (alarms, cues and
+# arm/disarm sounds still play).
+QUIET_FLIGHT_MODES = {"STABILIZE", "LOITER", "ALT_HOLD", "POSHOLD"}
+
+
 class _BuzzerPin:
     """GPIO 23 through lgpio: plain on/off for the alarms and PWM tones for the cues."""
 
@@ -411,6 +416,7 @@ class DroneAlarmController(threading.Thread):
         self.last_buzzer_reason = None
         self.lock = threading.Lock()
         self.failsafe_start_time = 0.0
+        self.flight_mode = ""        # FC mode name, for QUIET_FLIGHT_MODES
         self.cue_queue = []          # names from BUZZER_CUES, played in order
         self.last_cue = (None, 0.0)  # (name, time) to drop duplicates
 
@@ -419,6 +425,14 @@ class DroneAlarmController(threading.Thread):
         except Exception as e:
             print(f"[ALARM] Error initializing Buzzer on GPIO {ALARM_GPIO}: {e}")
             self.buzzer = None
+
+    def set_mode(self, mode_name):
+        with self.lock:
+            self.flight_mode = str(mode_name or "").upper()
+
+    def _quiet_mode(self):
+        with self.lock:
+            return self.flight_mode in QUIET_FLIGHT_MODES
 
     def play(self, cue):
         """Queue a named sound cue (see BUZZER_CUES). Alarms always take priority."""
@@ -462,7 +476,7 @@ class DroneAlarmController(threading.Thread):
             if new_state == DroneLEDController.STATE_FLYING and self.current_state in [
                 DroneLEDController.STATE_DISARMED,
                 DroneLEDController.STATE_ARMED_GROUND
-            ]:
+            ] and self.flight_mode not in QUIET_FLIGHT_MODES:
                 self.takeoff_until = time.time() + 5.0
                 self._set_buzzer_reason("takeoff: transitioned from ground/disarmed to flying")
             
@@ -547,7 +561,7 @@ class DroneAlarmController(threading.Thread):
                     self._play_cue(cue)
 
             # 4. Takeoff Sequence (5 seconds fast beep)
-            elif self.takeoff_until > now:
+            elif self.takeoff_until > now and not self._quiet_mode():
                 self._set_buzzer_reason("takeoff: 5 second fast beep window")
                 cycle_time = 0.2
                 is_high = (now % cycle_time) < 0.1
@@ -559,7 +573,7 @@ class DroneAlarmController(threading.Thread):
             # 5. Landing/RTL proximity beep (ALT < 4m, stops at < 0.8m)
             elif state in [DroneLEDController.STATE_PRECISION_LAND, DroneLEDController.STATE_LAND, DroneLEDController.STATE_RTL]:
                 alt = self.get_altitude()
-                if 0.8 <= alt < 4.0:
+                if 0.8 <= alt < 4.0 and not self._quiet_mode():
                     self._set_buzzer_reason(f"landing/RTL proximity: altitude {alt:.1f}m")
                     if now >= self.next_toggle_time:
                         self.buzzer_is_high = not self.buzzer_is_high
