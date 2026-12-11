@@ -95,7 +95,8 @@ class ArucoSingleTracker():
                 focus_mode=None,         # "auto", "continuous", "manual", "infinity"
                 lens_position=None,      # Dioptres for manual focus (0.0=infinity, 0.5=2m, 1.0=1m)
                 vflip=None,              # Vertical flip for rotated camera mounting (default: True)
-                hflip=None               # Horizontal flip (default: False, or True for 180° rotation)
+                hflip=None,              # Horizontal flip (default: False, or True for 180° rotation)
+                aruco_dict_name=None     # e.g. "DICT_4X4_50"; default JECH_PLND_ARUCO_DICT or DICT_ARUCO_ORIGINAL
                 ):
         
         
@@ -154,7 +155,17 @@ class ArucoSingleTracker():
         self._R_flip[2,2] =-1.0
 
         #--- Define the aruco dictionary
-        self._aruco_dict  = aruco.getPredefinedDictionary(aruco.DICT_ARUCO_ORIGINAL)
+        dict_name = str(aruco_dict_name or os.environ.get("JECH_PLND_ARUCO_DICT", "DICT_ARUCO_ORIGINAL"))
+        if not hasattr(aruco, dict_name):
+            print(f"[ARUCO] Unknown dictionary {dict_name}; using DICT_ARUCO_ORIGINAL")
+            dict_name = "DICT_ARUCO_ORIGINAL"
+        self.aruco_dict_name = dict_name
+        self._aruco_dict  = aruco.getPredefinedDictionary(getattr(aruco, dict_name))
+        print(f"[ARUCO] Dictionary: {dict_name}")
+
+        # Landing pad (several markers in a known layout), see set_pad(). None = single marker.
+        self.pad = None
+        self.pad_info = {}
         # Create detector parameters compatible with both OpenCV APIs
         self._use_new_api = False
         try:
@@ -309,6 +320,88 @@ class ArucoSingleTracker():
         self.fps_read    = 1.0/(t - self._t_read)
         self._t_read      = t
         
+    # ------------------------------------------------------------------ landing pad
+    def set_pad(self, layout, big_ids, handover_cm):
+        """Track a landing pad made of several markers instead of one marker.
+
+        layout: {marker_id: (centre_x_cm, centre_y_cm, size_cm)} in the pad frame: x to the
+                right, y up (as the pad is printed), z out of the pad, origin at the aim point.
+                The reported position is that origin, so the camera is steered over it.
+        big_ids: markers used above handover_cm (camera-to-pad distance); below it the other
+                markers are preferred. Either group is used alone when the other is not seen.
+        """
+        self.pad = {int(k): tuple(float(v) for v in val) for k, val in layout.items()}
+        self.pad_big = {int(i) for i in big_ids}
+        self.pad_handover_cm = float(handover_cm)
+        self._pad_last_z = None
+        self.pad_info = {}
+        print(f"[ARUCO] Landing pad: markers {sorted(self.pad)}, high-altitude {sorted(self.pad_big)}, "
+              f"handover {self.pad_handover_cm:.0f} cm")
+
+    def _pad_marker_object_points(self, marker_id):
+        cx, cy, size = self.pad[marker_id]
+        h = size / 2.0
+        # Same corner order as cv2.aruco: top-left, top-right, bottom-right, bottom-left.
+        return np.array([[cx - h, cy + h, 0.0], [cx + h, cy + h, 0.0],
+                         [cx + h, cy - h, 0.0], [cx - h, cy - h, 0.0]], dtype=np.float32)
+
+    def _track_pad(self, frame, corners, ids):
+        """Pose of the pad from every usable marker; returns (x, y, z) cm of the aim point."""
+        if ids is None:
+            self.pad_info = {}
+            return None
+        seen = {}
+        for c, i in zip(corners, np.array(ids).flatten()):
+            if int(i) in self.pad:
+                seen[int(i)] = c.reshape(4, 2).astype(np.float32)
+        if not seen:
+            self.pad_info = {}
+            return None
+
+        big = [i for i in seen if i in self.pad_big]
+        small = [i for i in seen if i not in self.pad_big]
+        high = self._pad_last_z is None or self._pad_last_z > self.pad_handover_cm
+        if high:
+            use = big or small
+        else:
+            use = small or big
+        stage = "BIG" if set(use) <= self.pad_big else "SMALL"
+
+        obj = np.vstack([self._pad_marker_object_points(i) for i in use])
+        img = np.vstack([seen[i] for i in use])
+        try:
+            ok, rvec, tvec = cv2.solvePnP(obj, img, self._camera_matrix, self._camera_distortion,
+                                          flags=cv2.SOLVEPNP_IPPE)
+        except cv2.error:
+            ok = False
+        if not ok:
+            ok, rvec, tvec = cv2.solvePnP(obj, img, self._camera_matrix, self._camera_distortion)
+            if not ok:
+                return None
+        rvec = rvec.reshape(-1)
+        tvec = tvec.reshape(-1)
+        self._pad_last_z = float(tvec[2])
+
+        # Pad heading in the image: 0 deg when the pad's "up" (big marker -> small row) points
+        # to the top of the image, positive clockwise.
+        R = cv2.Rodrigues(rvec)[0]
+        heading = float(np.degrees(np.arctan2(R[0, 1], -R[1, 1])))
+        err = cv2.projectPoints(obj, rvec, tvec, self._camera_matrix, self._camera_distortion)[0]
+        rms = float(np.sqrt(np.mean(np.sum((err.reshape(-1, 2) - img) ** 2, axis=1))))
+        self.pad_info = {"used": sorted(use), "seen": sorted(seen), "stage": stage,
+                         "heading_deg": heading, "rms_px": rms}
+
+        # Draw: all seen markers, and a cross on the aim point.
+        try:
+            aruco.drawDetectedMarkers(frame, [seen[i].reshape(1, 4, 2) for i in seen],
+                                      np.array(list(seen.keys())).reshape(-1, 1))
+            aim = cv2.projectPoints(np.zeros((1, 3), np.float32), rvec, tvec,
+                                    self._camera_matrix, self._camera_distortion)[0].reshape(2).astype(int)
+            cv2.drawMarker(frame, tuple(int(v) for v in aim), (0, 0, 255), cv2.MARKER_CROSS, 40, 3)
+        except Exception:
+            pass
+        return float(tvec[0]), float(tvec[1]), float(tvec[2])
+
     def _update_fps_detect(self):
         t           = time.time()
         self.fps_detect  = 1.0/(t - self._t_detect)
@@ -425,7 +518,16 @@ class ArucoSingleTracker():
                                 cameraMatrix=self._camera_matrix, 
                                 distCoeff=self._camera_distortion)
                             
-            if ids is not None and self.id_to_find in (np.array(ids).flatten().tolist() if hasattr(ids, 'flatten') else ids[0]):
+            if self.pad is not None:
+                pad_res = self._track_pad(frame, corners, ids)
+                marker_found = pad_res is not None
+                if marker_found:
+                    self._update_fps_detect()
+                    x, y, z = pad_res
+                elif verbose:
+                    print("Pad not detected - fps = %.0f" % self.fps_read)
+
+            elif ids is not None and self.id_to_find in (np.array(ids).flatten().tolist() if hasattr(ids, 'flatten') else ids[0]):
                 marker_found = True
                 self._update_fps_detect()
                 # select correct marker index

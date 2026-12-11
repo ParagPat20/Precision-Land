@@ -39,12 +39,22 @@ PARAM_DEFINITIONS: List[Dict[str, Any]] = [
         "description": "Physical side length of the primary ArUco marker in centimeters (e.g., 10.0 cm or 35.0 cm)."
     },
     {
+        "name": "PLND_ARUCO_DICT",
+        "category": "Precision Landing",
+        "default": "DICT_ARUCO_ORIGINAL",
+        "type": "choice",
+        "options": ["DICT_ARUCO_ORIGINAL", "DICT_4X4_50", "DICT_4X4_100", "DICT_4X4_250", "DICT_4X4_1000",
+                    "DICT_5X5_50", "DICT_5X5_250", "DICT_6X6_250"],
+        "env_var": "JECH_PLND_ARUCO_DICT",
+        "description": "ArUco dictionary the markers were generated from. The landing pad (IDs 3, 6, 10, 11) uses DICT_4X4_50. Applies after the drone service restarts."
+    },
+    {
         "name": "PLND_DUAL_STAGE",
         "category": "Precision Landing",
         "default": False,
         "type": "bool",
         "env_var": "JECH_PLND_DUAL_STAGE",
-        "description": "Enable dual-stage landing handover (tracks Big 350mm marker from 10m to 3m, then switches to Small 100mm marker below 3m)."
+        "description": "Landing pad mode: track the big, small and guide markers together as one pad and steer the camera over the small marker's centre. Above PLND_HANDOVER_ALT the big marker is used, below it the small and guide markers (either group alone when the other is not seen). Off = single marker PLND_TARGET_ID. Applies after restart."
     },
     {
         "name": "PLND_BIG_MARKER_ID",
@@ -92,13 +102,49 @@ PARAM_DEFINITIONS: List[Dict[str, Any]] = [
         "description": "Physical forward offset of small marker ahead of the dock center to align with the nose camera."
     },
     {
+        "name": "PLND_BIG_MARKER_OFFSET",
+        "category": "Precision Landing",
+        "default": 38.5,
+        "type": "float",
+        "unit": "cm",
+        "env_var": "JECH_PLND_BIG_MARKER_OFFSET",
+        "description": "Distance from the small marker's centre to the big marker's centre, towards the big marker (pad mode). Measure on the pad."
+    },
+    {
+        "name": "PLND_GUIDE_MARKER_IDS",
+        "category": "Precision Landing",
+        "default": "6,10",
+        "type": "string",
+        "unit": "IDs",
+        "env_var": "JECH_PLND_GUIDE_MARKER_IDS",
+        "description": "Guide markers left and right of the small marker (left first), used with it below the handover height to hold the pad's position and direction (pad mode). Empty = none."
+    },
+    {
+        "name": "PLND_GUIDE_MARKER_SIZE",
+        "category": "Precision Landing",
+        "default": 20.0,
+        "type": "float",
+        "unit": "cm",
+        "env_var": "JECH_PLND_GUIDE_MARKER_SIZE",
+        "description": "Printed size (outer black edge) of the guide markers (pad mode)."
+    },
+    {
+        "name": "PLND_GUIDE_MARKER_SPACING",
+        "category": "Precision Landing",
+        "default": 25.0,
+        "type": "float",
+        "unit": "cm",
+        "env_var": "JECH_PLND_GUIDE_MARKER_SPACING",
+        "description": "Distance from the small marker's centre to each guide marker's centre (pad mode). Measure on the pad."
+    },
+    {
         "name": "PLND_HANDOVER_ALT",
         "category": "Precision Landing",
         "default": 3.0,
         "type": "float",
         "unit": "m",
         "env_var": "JECH_PLND_HANDOVER_ALT",
-        "description": "Altitude (meters) where tracking transitions from the big approach marker to the small terminal marker."
+        "description": "Camera-to-pad distance (meters) below which tracking uses the small and guide markers instead of the big marker (pad mode)."
     },
     {
         "name": "PLND_SEND_FREQ",

@@ -1992,6 +1992,28 @@ def _on_codebase_param_update(changed_dict):
 
 config_manager.subscribe(_on_codebase_param_update)
 
+def landing_pad_layout():
+    """(layout, big_ids, handover_cm) for ArucoSingleTracker.set_pad from the PLND_* params.
+
+    Pad frame: origin at the small marker's centre (the aim point), x to the right, y up as the
+    pad is printed: big marker below the small one, guide markers left and right of it.
+    """
+    small_id = int(config_manager.get("PLND_SMALL_MARKER_ID", 11))
+    big_id = int(config_manager.get("PLND_BIG_MARKER_ID", 3))
+    layout = {
+        small_id: (0.0, 0.0, float(config_manager.get("PLND_SMALL_MARKER_SIZE", 15.0))),
+        big_id: (0.0, -float(config_manager.get("PLND_BIG_MARKER_OFFSET", 38.5)),
+                 float(config_manager.get("PLND_BIG_MARKER_SIZE", 50.0))),
+    }
+    guides = [g.strip() for g in str(config_manager.get("PLND_GUIDE_MARKER_IDS", "")).split(",") if g.strip()]
+    spacing = float(config_manager.get("PLND_GUIDE_MARKER_SPACING", 25.0))
+    guide_size = float(config_manager.get("PLND_GUIDE_MARKER_SIZE", 20.0))
+    for gid, side in zip(guides[:2], (-1.0, 1.0)):
+        layout[int(gid)] = (side * spacing, 0.0, guide_size)
+    handover_cm = float(config_manager.get("PLND_HANDOVER_ALT", 3.0)) * 100.0
+    return layout, [big_id], handover_cm
+
+
 #--- Get the camera calibration path
 # Find full directory path of this script, used for loading config and other files
 cwd                 = path.dirname(path.abspath(__file__))
@@ -2054,8 +2076,11 @@ else:
             focus_mode=args.focus,
             lens_position=args.lens_pos,
             vflip=args.vflip,
-            hflip=args.hflip
+            hflip=args.hflip,
+            aruco_dict_name=str(config_manager.get("PLND_ARUCO_DICT", "DICT_ARUCO_ORIGINAL")),
         )
+        if bool(config_manager.get("PLND_DUAL_STAGE", False)):
+            aruco_tracker.set_pad(*landing_pad_layout())
         camera_active = True
     except Exception as e:
         # Camera is optional during bring-up; LEDs and telemetry should still run without it.
@@ -2163,8 +2188,13 @@ while True:
                 alt_m = getattr(alt_obj, "alt", None) if alt_obj else None
                 batt_obj = getattr(vehicle, "battery", None)
                 batt_v = getattr(batt_obj, "voltage", None) if batt_obj else None
-                target_id = getattr(aruco_tracker, "id_to_find", None) or config_manager.get("PLND_TARGET_ID", "?")
-                tag_str = f"LOCKED #{target_id} (Z: {_fmt(z_cm, '.0f')}cm)" if marker_found else "SEARCHING"
+                pad = getattr(aruco_tracker, "pad_info", None) if getattr(aruco_tracker, "pad", None) else None
+                if pad is not None:
+                    tag_str = (f"PAD {pad['stage']} {','.join(str(i) for i in pad['used'])} "
+                               f"(Z: {_fmt(z_cm, '.0f')}cm HDG {pad['heading_deg']:+.0f})") if marker_found and pad else "SEARCHING PAD"
+                else:
+                    target_id = getattr(aruco_tracker, "id_to_find", None) or config_manager.get("PLND_TARGET_ID", "?")
+                    tag_str = f"LOCKED #{target_id} (Z: {_fmt(z_cm, '.0f')}cm)" if marker_found else "SEARCHING"
                 hud_text = (f"{mode_str} | {armed_str} | ALT:{_fmt(alt_m, '.1f')}m | "
                             f"BATT:{_fmt(batt_v, '.1f')}V | {tag_str}")
                 if pi_thermal is not None:
