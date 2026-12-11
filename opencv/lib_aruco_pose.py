@@ -338,12 +338,26 @@ class ArucoSingleTracker():
         print(f"[ARUCO] Landing pad: markers {sorted(self.pad)}, high-altitude {sorted(self.pad_big)}, "
               f"handover {self.pad_handover_cm:.0f} cm")
 
+    def mirror_axis(self):
+        """'v' or 'h' when the tracker's picture is a mirror image (one flip only), else None."""
+        if self._vflip == self._hflip:
+            return None          # no flip, or both = 180 degree turn (not a mirror)
+        return "v" if self._vflip else "h"
+
     def _pad_marker_object_points(self, marker_id):
         cx, cy, size = self.pad[marker_id]
         h = size / 2.0
         # Same corner order as cv2.aruco: top-left, top-right, bottom-right, bottom-left.
-        return np.array([[cx - h, cy + h, 0.0], [cx + h, cy + h, 0.0],
-                         [cx + h, cy - h, 0.0], [cx - h, cy - h, 0.0]], dtype=np.float32)
+        pts = np.array([[cx - h, cy + h, 0.0], [cx + h, cy + h, 0.0],
+                        [cx + h, cy - h, 0.0], [cx - h, cy - h, 0.0]], dtype=np.float32)
+        # In a mirrored picture the pad is seen mirrored: mirror the model to match, which keeps
+        # the solution a proper rotation. The aim point (origin) is unchanged.
+        mirror = self.mirror_axis()
+        if mirror == "v":
+            pts[:, 1] *= -1.0
+        elif mirror == "h":
+            pts[:, 0] *= -1.0
+        return pts
 
     def _track_pad(self, frame, corners, ids):
         """Pose of the pad from every usable marker; returns (x, y, z) cm of the aim point."""
@@ -382,10 +396,14 @@ class ArucoSingleTracker():
         tvec = tvec.reshape(-1)
         self._pad_last_z = float(tvec[2])
 
-        # Pad heading in the image: 0 deg when the pad's "up" (big marker -> small row) points
-        # to the top of the image, positive clockwise.
-        R = cv2.Rodrigues(rvec)[0]
-        heading = float(np.degrees(np.arctan2(R[0, 1], -R[1, 1])))
+        # Pad heading in the picture: 0 deg when the pad's "up" (big marker -> small row) points
+        # to the top of the picture, positive clockwise.
+        up = np.array([[0.0, 0.0, 0.0], [0.0, 10.0, 0.0]], dtype=np.float32)
+        if self.mirror_axis() == "v":
+            up[:, 1] *= -1.0
+        up_px = cv2.projectPoints(up, rvec, tvec, self._camera_matrix, self._camera_distortion)[0].reshape(2, 2)
+        d = up_px[1] - up_px[0]
+        heading = float(np.degrees(np.arctan2(d[0], -d[1])))
         err = cv2.projectPoints(obj, rvec, tvec, self._camera_matrix, self._camera_distortion)[0]
         rms = float(np.sqrt(np.mean(np.sum((err.reshape(-1, 2) - img) ** 2, axis=1))))
         self.pad_info = {"used": sorted(use), "seen": sorted(seen), "stage": stage,
@@ -509,14 +527,29 @@ class ArucoSingleTracker():
 
             self._update_fps_read()
 
-            #-- Find all the aruco markers in the image
+            #-- Find all the aruco markers in the image.
+            # A single vflip or hflip turns the picture into a mirror image, and ArUco codes
+            # cannot be read mirrored. Read them from the un-mirrored picture, then move the
+            # corners back into this (flipped) picture, where the calibration and the steering
+            # signs were set up. Pose is then solved against a mirrored marker model.
+            mirror = self.mirror_axis()
+            det_gray = gray if mirror is None else cv2.flip(gray, 0 if mirror == "v" else 1)
             if self._use_new_api:
-                corners, ids, rejected = self._detector.detectMarkers(gray)
+                corners, ids, rejected = self._detector.detectMarkers(det_gray)
             else:
-                corners, ids, rejected = aruco.detectMarkers(image=gray, dictionary=self._aruco_dict, 
-                                parameters=self._parameters,
-                                cameraMatrix=self._camera_matrix, 
-                                distCoeff=self._camera_distortion)
+                corners, ids, rejected = aruco.detectMarkers(image=det_gray, dictionary=self._aruco_dict,
+                                parameters=self._parameters)
+            if mirror is not None and ids is not None:
+                h_img, w_img = gray.shape[:2]
+                moved = []
+                for c in corners:
+                    c = np.array(c, dtype=np.float32).copy()
+                    if mirror == "v":
+                        c[..., 1] = (h_img - 1) - c[..., 1]
+                    else:
+                        c[..., 0] = (w_img - 1) - c[..., 0]
+                    moved.append(c)
+                corners = moved
                             
             if self.pad is not None:
                 pad_res = self._track_pad(frame, corners, ids)
@@ -536,6 +569,9 @@ class ArucoSingleTracker():
                 #-- Estimate pose with compatible path
                 rvec = None
                 tvec = None
+                if mirror is not None:
+                    order = [3, 2, 1, 0] if mirror == "v" else [1, 0, 3, 2]
+                    corners = [np.array(c).reshape(1, 4, 2)[:, order, :] for c in corners]
                 try:
                     ret = aruco.estimatePoseSingleMarkers(corners, self.marker_size, self._camera_matrix, self._camera_distortion)
                     rvec, tvec = ret[0][idx,0,:], ret[1][idx,0,:]
