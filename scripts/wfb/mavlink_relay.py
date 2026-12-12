@@ -6,6 +6,10 @@ once a client has sent it something. This relay keeps that registration alive, f
 everything from the drone to the GCS (QGroundControl listens on UDP 14550), and sends the
 GCS's replies back to the drone. Standard library only.
 
+Both sockets use fixed local ports, so when the ground station restarts (a card reset) the
+GCS keeps seeing the same sender and Mission Planner/QGC keep the connection instead of
+answering the old, dead port.
+
 usage: mavlink_relay.py DRONE_HOST:PORT GCS_HOST:PORT
 """
 import select
@@ -19,14 +23,29 @@ def parse(addr):
     return host, int(port)
 
 
+DRONE_SIDE_PORT = 14570  # our port towards the drone's MAVProxy
+GCS_SIDE_PORT = 14571    # our port towards the GCS: the address Mission Planner locks on to
+
+
+def bound_socket(port):
+    """UDP socket on a fixed local port; any free port if it is taken."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        sock.bind(("0.0.0.0", port))
+    except OSError as err:
+        print(f"[MAVLINK RELAY] port {port} busy ({err}); using a random port, "
+              f"the GCS may need a reconnect after restarts", flush=True)
+        sock.bind(("0.0.0.0", 0))
+    return sock
+
+
 def main():
     drone = parse(sys.argv[1] if len(sys.argv) > 1 else "10.5.0.2:14550")
     gcs = parse(sys.argv[2] if len(sys.argv) > 2 else "127.0.0.1:14550")
 
-    to_drone = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    to_drone.bind(("0.0.0.0", 0))
-    to_gcs = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    to_gcs.bind(("0.0.0.0", 0))
+    to_drone = bound_socket(DRONE_SIDE_PORT)
+    to_gcs = bound_socket(GCS_SIDE_PORT)
     print(f"[MAVLINK RELAY] drone {drone[0]}:{drone[1]} <-> GCS {gcs[0]}:{gcs[1]}", flush=True)
 
     last_from_drone = 0.0
