@@ -69,6 +69,16 @@ class RTSPStreamer:
         except queue.Full:
             pass  # Drop frame to guarantee absolute zero latency
 
+    def _peak_rate(self) -> str:
+        """Cap bursts at 1.5x the target bitrate, so a lower bitrate also lowers the peaks
+        the radio has to carry. Falls back to 3000k if the bitrate isn't like '1200k'."""
+        b = str(self.bitrate).strip().lower()
+        try:
+            kbps = float(b[:-1]) * (1000 if b.endswith("m") else 1) if b[-1] in "km" else float(b) / 1000
+            return f"{int(kbps * 1.5)}k"
+        except (ValueError, IndexError):
+            return "3000k"
+
     def _start_ffmpeg(self):
         """Spawn ffmpeg process reading raw BGR and publishing H.264 over RTSP."""
         cmd = [
@@ -84,7 +94,7 @@ class RTSPStreamer:
             "-tune", "zerolatency",
             "-pix_fmt", "yuv420p",
             "-b:v", self.bitrate,
-            "-maxrate", "3000k",
+            "-maxrate", self._peak_rate(),
             "-bufsize", "500k",
             "-g", str(self.fps),
             *(["-x264-params", "intra-refresh=1"] if self.intra_refresh else []),
