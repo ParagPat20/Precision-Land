@@ -1599,12 +1599,12 @@ def send_distance_message( dist):
     vehicle.send_mavlink(msg)     
 
 # ----------------------------------------------------------------------
-# CAMERA MOUNT GEOMETRY & PITCH ROTATION (20° FORWARD TILT)
+# CAMERA MOUNT GEOMETRY & PITCH ROTATION (default 0°: camera looks straight down)
 # ----------------------------------------------------------------------
-# Camera is pitched forward by CAM_TILT_PITCH_DEG (20.0° forward from nadir towards the nose)
+# Camera is pitched forward by CAM_TILT_PITCH_DEG (degrees from nadir towards the nose; 0 = straight down)
 # Lever-arm offsets (CAM_OFFSET_FORWARD_CM) are kept at 0.0 here because ArduPilot
 # parameter PLND_CAM_POS_X handles vehicle CG lever-arm offset (avoiding double compensation).
-CAM_TILT_PITCH_DEG = float(os.environ.get("JECH_CAM_TILT_PITCH_DEG", "20.0"))
+CAM_TILT_PITCH_DEG = float(os.environ.get("JECH_CAM_TILT_PITCH_DEG", "0.0"))
 CAM_OFFSET_FORWARD_CM = float(os.environ.get("JECH_CAM_OFFSET_FORWARD_CM", "0.0"))
 CAM_OFFSET_RIGHT_CM = float(os.environ.get("JECH_CAM_OFFSET_RIGHT_CM", "0.0"))
 CAM_OFFSET_DOWN_CM = float(os.environ.get("JECH_CAM_OFFSET_DOWN_CM", "0.0"))
@@ -1634,7 +1634,7 @@ def camera_to_uav(x_cam, y_cam, z_cam):
         y_cam = -y_cam
 
     # 1. Dynamic Pitch rotation around lateral axis (tilted forward from nadir)
-    tilt_deg = float(config_manager.get("CAM_TILT_PITCH_DEG", 20.0))
+    tilt_deg = float(config_manager.get("CAM_TILT_PITCH_DEG", 0.0))
     tilt_rad = math.radians(tilt_deg)
     cos_t = math.cos(tilt_rad)
     sin_t = math.sin(tilt_rad)

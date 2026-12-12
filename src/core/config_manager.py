@@ -207,7 +207,7 @@ PARAM_DEFINITIONS: List[Dict[str, Any]] = [
     {
         "name": "CAM_TILT_PITCH_DEG",
         "category": "Camera & Vision",
-        "default": 20.0,
+        "default": 0.0,
         "type": "float",
         "unit": "deg",
         "env_var": "JECH_CAM_TILT_PITCH_DEG",
