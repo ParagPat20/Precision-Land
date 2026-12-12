@@ -89,11 +89,12 @@ start_precision_land() {
     tmux new-session -d -s "${SESSION_PL}" -c "${PROJECT_DIR}"
     # Runs headless with vertical flip enabled. With mavlink-router the program connects out
     # to the router (udpout) so its heartbeats wake the FC link; MAVProxy pushes to udpin.
+    # (--connect, not JECH_MAVLINK_CONNECT: config/codebase_params.json overwrites that variable.)
     local connect=""
     if command -v mavlink-routerd >/dev/null && [[ -f "${ROUTER_CONF}" ]]; then
-      connect="JECH_MAVLINK_CONNECT=udpout:127.0.0.1:14555 "
+      connect=" --connect udpout:127.0.0.1:14555"
     fi
-    tmux send-keys -t "${SESSION_PL}" "${connect}${PYTHON_CMD} ${MAIN_PY} --no-video --vflip" C-m
+    tmux send-keys -t "${SESSION_PL}" "${PYTHON_CMD} ${MAIN_PY} --no-video --vflip${connect}" C-m
   fi
 }
 
