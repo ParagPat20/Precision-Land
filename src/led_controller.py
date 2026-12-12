@@ -485,6 +485,7 @@ class DroneAlarmController(threading.Thread):
         self.current_state = DroneLEDController.STATE_DISARMED
         self.current_alt = 0.0
         self.ground_dist = None      # LiDAR height above ground (m), None if no fresh reading
+        self.armed = False           # proximity beeps only while armed
         self.takeoff_until = 0.0
         self.buzzer_is_high = False
         self.next_toggle_time = 0.0
@@ -587,6 +588,14 @@ class DroneAlarmController(threading.Thread):
         with self.lock:
             return self.current_alt
 
+    def set_armed(self, armed):
+        with self.lock:
+            self.armed = bool(armed)
+
+    def is_armed(self):
+        with self.lock:
+            return self.armed
+
     def set_ground_distance(self, dist):
         with self.lock:
             self.ground_dist = dist
@@ -670,7 +679,9 @@ class DroneAlarmController(threading.Thread):
             elif state in [DroneLEDController.STATE_PRECISION_LAND, DroneLEDController.STATE_LAND, DroneLEDController.STATE_RTL]:
                 dist = self.get_ground_distance()
                 gap = proximity_gap(dist, _param("PROX_BEEP_START_M", 4.0), _param("PROX_BEEP_SOLID_M", 0.5))
-                if gap is not None and not self._quiet_mode():
+                # Disarmed on the ground in LAND/RTL/GUIDED mode (or with the pad in view) is not
+                # a landing: stay quiet, or the short LiDAR reading gives a continuous tone.
+                if gap is not None and self.is_armed() and not self._quiet_mode():
                     if gap == 0.0:
                         self._set_buzzer_reason("ground proximity: continuous tone")
                         if not self.buzzer_is_high:
@@ -739,6 +750,7 @@ def run_proximity_demo():
     if alarm.buzzer is None:
         return
     alarm.set_mode("LAND")
+    alarm.set_armed(True)
     alarm.set_state(DroneLEDController.STATE_LAND)
     alarm.start()
     try:
