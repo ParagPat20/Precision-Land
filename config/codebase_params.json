@@ -37,7 +37,7 @@
     "RTSP_STREAM_ENABLED": true,
     "RTSP_URL": "rtsp://127.0.0.1:8554/cam",
     "RTSP_FPS": 15,
-    "RTSP_BITRATE": "2000k",
+    "RTSP_BITRATE": "1200k",
     "RTSP_INTRA_REFRESH": true,
     "RTSP_RESOLUTION": "960x540",
     "RECORD_ON_ARM_ENABLED": true,
