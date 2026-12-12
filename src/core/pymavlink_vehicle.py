@@ -90,6 +90,8 @@ class MavlinkVehicle:
         self._armed = False
         self._mode = VehicleMode("UNKNOWN")
         self.heading = 0.0
+        # Roll / pitch / yaw in radians from ATTITUDE (None until the first message), like DroneKit.
+        self.attitude = type("Attitude", (), {"roll": None, "pitch": None, "yaw": None})()
         self.location = LocationInfo()
         self.battery = BatteryInfo()
         self.channels = {}
@@ -503,6 +505,11 @@ class MavlinkVehicle:
                     self._update_mode_from_heartbeat(msg)
                     self._update_armed_from_heartbeat(msg)
                 
+                elif msg_type == 'ATTITUDE':
+                    self.attitude.roll = msg.roll
+                    self.attitude.pitch = msg.pitch
+                    self.attitude.yaw = msg.yaw
+
                 elif msg_type == 'GLOBAL_POSITION_INT':
                     self.location.global_frame.lat = msg.lat / 1e7
                     self.location.global_frame.lon = msg.lon / 1e7
