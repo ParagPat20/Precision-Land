@@ -92,6 +92,9 @@ class MavlinkVehicle:
         self.heading = 0.0
         # Roll / pitch / yaw in radians from ATTITUDE (None until the first message), like DroneKit.
         self.attitude = type("Attitude", (), {"roll": None, "pitch": None, "yaw": None})()
+        # Downward rangefinder (TF-Luna on the FC): metres and time.time() of the last valid
+        # reading; distance is None until one arrives or while it reads out of range.
+        self.rangefinder = type("Rangefinder", (), {"distance": None, "time": 0.0})()
         self.location = LocationInfo()
         self.battery = BatteryInfo()
         self.channels = {}
@@ -509,6 +512,16 @@ class MavlinkVehicle:
                     self.attitude.roll = msg.roll
                     self.attitude.pitch = msg.pitch
                     self.attitude.yaw = msg.yaw
+
+                elif msg_type == 'DISTANCE_SENSOR':
+                    # 25 = MAV_SENSOR_ROTATION_PITCH_270 (facing down)
+                    if getattr(msg, 'orientation', 25) == 25:
+                        d = msg.current_distance
+                        if msg.min_distance <= d <= msg.max_distance and d > 0:
+                            self.rangefinder.distance = d / 100.0
+                            self.rangefinder.time = time.time()
+                        else:
+                            self.rangefinder.distance = None
 
                 elif msg_type == 'GLOBAL_POSITION_INT':
                     self.location.global_frame.lat = msg.lat / 1e7

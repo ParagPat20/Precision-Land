@@ -648,6 +648,24 @@ PARAM_DEFINITIONS: List[Dict[str, Any]] = [
         "env_var": "JECH_BUZZER_ENABLED",
         "description": "Buzzer on GPIO 23 on/off, applied immediately. Off mutes everything: startup and mission tunes, arm/disarm, takeoff and landing beeps, overheat warning, and also the crash and failsafe alarms. Use it for bench work; turn it back on before flying."
     },
+    {
+        "name": "PROX_BEEP_START_M",
+        "category": "System Services",
+        "default": 4.0,
+        "type": "float",
+        "unit": "m",
+        "env_var": "JECH_PROX_BEEP_START_M",
+        "description": "Ground-proximity beeps (like a car's parking sensor) during LAND, RTL and precision landing: slow beeps start at this height above the ground, measured by the LiDAR (barometer if the LiDAR has no reading)."
+    },
+    {
+        "name": "PROX_BEEP_SOLID_M",
+        "category": "System Services",
+        "default": 0.5,
+        "type": "float",
+        "unit": "m",
+        "env_var": "JECH_PROX_BEEP_SOLID_M",
+        "description": "Below this height the proximity beeps become one continuous tone, until the drone disarms."
+    },
 
     # -------------------------------------------------------------------------
     # 7. LOG TRANSFER & DOWNLOADING

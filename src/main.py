@@ -1861,6 +1861,10 @@ def led_state_updater():
             except Exception:
                 alt = 0.0
             alarm_controller.set_altitude(alt)
+            _rf = getattr(vehicle, "rangefinder", None)
+            _rf_d = getattr(_rf, "distance", None)
+            alarm_controller.set_ground_distance(
+                _rf_d if _rf_d is not None and time.time() - getattr(_rf, "time", 0.0) < 1.0 else None)
             alarm_controller.set_mode(getattr(getattr(vehicle, "mode", None), "name", ""))
 
             #--------------------------------------------------

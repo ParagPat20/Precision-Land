@@ -7,6 +7,34 @@ except Exception:  # standalone use (e.g. the --buzzer demo run from another dir
     _config = None
 
 
+def _param(name, default):
+    if _config is None:
+        return default
+    try:
+        return float(_config.get(name, default))
+    except Exception:
+        return default
+
+
+# Parking-sensor style proximity beeps: same pitch throughout, gaps shrink as the ground
+# gets closer, then one continuous tone.
+PROX_TONE_HZ = 1760     # A6
+PROX_BEEP_S = 0.08
+PROX_GAP_FAR_S = 0.8    # gap at PROX_BEEP_START_M
+PROX_GAP_NEAR_S = 0.05  # gap just above PROX_BEEP_SOLID_M
+
+
+def proximity_gap(dist, start_m, solid_m):
+    """Silence between beeps for a height above ground: None = no beeping, 0 = continuous.
+    The gap shrinks in step with the distance, like a car's parking sensor."""
+    if dist is None or dist >= start_m:
+        return None
+    if dist <= solid_m:
+        return 0.0
+    frac = (dist - solid_m) / max(1e-6, start_m - solid_m)   # 1 far .. 0 near
+    return PROX_GAP_NEAR_S + (PROX_GAP_FAR_S - PROX_GAP_NEAR_S) * frac
+
+
 def buzzer_enabled():
     """BUZZER_ENABLED from the WebTools parameters (default on)."""
     if _config is None:
@@ -456,6 +484,7 @@ class DroneAlarmController(threading.Thread):
         self.stop_event = threading.Event()
         self.current_state = DroneLEDController.STATE_DISARMED
         self.current_alt = 0.0
+        self.ground_dist = None      # LiDAR height above ground (m), None if no fresh reading
         self.takeoff_until = 0.0
         self.buzzer_is_high = False
         self.next_toggle_time = 0.0
@@ -558,6 +587,15 @@ class DroneAlarmController(threading.Thread):
         with self.lock:
             return self.current_alt
 
+    def set_ground_distance(self, dist):
+        with self.lock:
+            self.ground_dist = dist
+
+    def get_ground_distance(self):
+        """LiDAR height above ground if fresh, else the barometer's relative altitude."""
+        with self.lock:
+            return self.ground_dist if self.ground_dist is not None else self.current_alt
+
     def run(self):
         print("[ALARM] Controller started on GPIO 23")
         while not self.stop_event.is_set():
@@ -628,24 +666,31 @@ class DroneAlarmController(threading.Thread):
                 self.next_toggle_time = 0.0
                 time.sleep(0.05)
 
-            # 5. Landing/RTL proximity beep (ALT < 4m, stops at < 0.8m)
+            # 5. Landing/RTL ground-proximity beeps, car parking-sensor style
             elif state in [DroneLEDController.STATE_PRECISION_LAND, DroneLEDController.STATE_LAND, DroneLEDController.STATE_RTL]:
-                alt = self.get_altitude()
-                if 0.8 <= alt < 4.0 and not self._quiet_mode():
-                    self._set_buzzer_reason(f"landing/RTL proximity: altitude {alt:.1f}m")
-                    if now >= self.next_toggle_time:
-                        self.buzzer_is_high = not self.buzzer_is_high
-                        if self.buzzer_is_high:
-                            # Fixed active beep duration
-                            self.buzzer.value = True
-                            self.next_toggle_time = now + 0.1
-                        else:
-                            # Dynamic gap length based on altitude
-                            self.buzzer.value = False
-                            clamped_alt = max(0.8, min(4.0, alt))
-                            # Interpolate gap (low time) from 0.1s (at 0.8m) to 1.0s (at 4.0m)
-                            low_time = 0.1 + (clamped_alt - 0.8) * (0.9 / 3.2)
-                            self.next_toggle_time = now + low_time
+                dist = self.get_ground_distance()
+                gap = proximity_gap(dist, _param("PROX_BEEP_START_M", 4.0), _param("PROX_BEEP_SOLID_M", 0.5))
+                if gap is not None and not self._quiet_mode():
+                    if gap == 0.0:
+                        self._set_buzzer_reason("ground proximity: continuous tone")
+                        if not self.buzzer_is_high:
+                            self.buzzer.tone(PROX_TONE_HZ)
+                            self.buzzer_is_high = True
+                        self.next_toggle_time = 0.0
+                    else:
+                        self._set_buzzer_reason("ground proximity beeps")
+                        if now >= self.next_toggle_time:
+                            if self.buzzer_is_high:
+                                self.buzzer.value = False
+                                self.buzzer_is_high = False
+                                self.next_toggle_time = now + gap
+                            else:
+                                self.buzzer.tone(PROX_TONE_HZ)
+                                self.buzzer_is_high = True
+                                self.next_toggle_time = now + PROX_BEEP_S
+                        elif not self.buzzer_is_high and self.next_toggle_time - now > gap:
+                            # Got closer during a long gap: cut it short.
+                            self.next_toggle_time = now + gap
                     time.sleep(0.01)
                 else:
                     self.buzzer.value = False
@@ -653,7 +698,7 @@ class DroneAlarmController(threading.Thread):
                     self.next_toggle_time = 0.0
                     self._set_buzzer_reason(None)
                     time.sleep(0.1)
-                
+
             else:
                 self.buzzer.value = False
                 self.buzzer_is_high = False
@@ -683,6 +728,27 @@ def run_buzzer_demo():
             while alarm.cue_queue or alarm.last_buzzer_reason == f"cue {name}":
                 time.sleep(0.05)
             time.sleep(0.8)
+    finally:
+        alarm.stop()
+
+
+def run_proximity_demo():
+    """Simulate a landing from 4.5 m to the ground over 12 s, to hear the proximity beeps.
+    The drone service must be stopped first (it owns GPIO 23)."""
+    alarm = DroneAlarmController()
+    if alarm.buzzer is None:
+        return
+    alarm.set_mode("LAND")
+    alarm.set_state(DroneLEDController.STATE_LAND)
+    alarm.start()
+    try:
+        t0 = time.time()
+        while (t := time.time() - t0) < 14.0:
+            dist = max(0.3, 4.5 - 4.2 * t / 12.0)
+            alarm.set_ground_distance(dist)
+            print(f"\r  height {dist:4.2f} m", end="", flush=True)
+            time.sleep(0.05)
+        print()
     finally:
         alarm.stop()
 
@@ -731,5 +797,7 @@ if __name__ == "__main__":
     import sys
     if "--buzzer" in sys.argv:
         run_buzzer_demo()
+    elif "--proximity" in sys.argv:
+        run_proximity_demo()
     else:
         run_test()
