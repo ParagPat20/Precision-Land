@@ -27,6 +27,36 @@ EYE_COUNT      = 21           # Total pixels: 11 (Eyes) + 4 (Sides) + 6 (Box)
 LED_BRIGHTNESS = 0.9          # Set to 0.0 to 1.0
 LED_ORDER      = neopixel.GRB  # Standard for WS2812B
 
+# GPIO 12 strip (eyes, sides, box): one steady colour at full brightness in every state.
+GPIO12_COLOR      = (0, 255, 170)   # teal
+GPIO12_BRIGHTNESS = 1.0
+
+
+class _SolidStrip:
+    """Wraps a NeoPixel strip so it always shows one colour: the state animations can keep
+    writing pixels and calling fill()/show(), but show() always paints GPIO12_COLOR."""
+
+    def __init__(self, strip, color):
+        self._strip = strip
+        self._color = color
+
+    def __setitem__(self, index, value):
+        pass
+
+    def __getitem__(self, index):
+        return self._color
+
+    def __len__(self):
+        return len(self._strip)
+
+    def fill(self, value):
+        pass
+
+    def show(self):
+        self._strip.fill(self._color)
+        self._strip.show()
+
+
 # Colors (R, G, B) Tuples
 RED     = (255, 0, 0)
 GREEN   = (0, 255, 0)
@@ -78,7 +108,8 @@ class DroneLEDController(threading.Thread):
             # S2: Right Ring
             self.right_ring = neopixel.NeoPixel(S2_PIN, RING_COUNT, brightness=LED_BRIGHTNESS, auto_write=False, pixel_order=LED_ORDER)
             # S3: Eyes
-            self.eyes = neopixel.NeoPixel(S3_PIN, EYE_COUNT, brightness=LED_BRIGHTNESS, auto_write=False, pixel_order=LED_ORDER)
+            self.eyes = _SolidStrip(neopixel.NeoPixel(S3_PIN, EYE_COUNT, brightness=GPIO12_BRIGHTNESS,
+                                                      auto_write=False, pixel_order=LED_ORDER), GPIO12_COLOR)
             self.strips = [self.left_ring, self.right_ring, self.eyes]
         except Exception as e:
             print(f"[LED] Error initializing NeoPixels: {e}")
