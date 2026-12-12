@@ -119,6 +119,10 @@ PIDS+=($!)
 python3 "${HERE}/mavlink_relay.py" "${DRONE_TUN_ADDR%/*}:14550" "${VIDEO_DEST}:14550" &
 PIDS+=($!)
 
+# Drone WebTools over the tunnel: http://localhost:8765 on this PC (WSL mirrored networking).
+python3 "${HERE}/tcp_forward.py" 8765 "${DRONE_TUN_ADDR%/*}:8765" &
+PIDS+=($!)
+
 echo "${LOG_TAG} link up: video -> ${VIDEO_DEST}:${VIDEO_OUT_PORT}, tunnel ${GS_TUN_ADDR}"
 
 # Watchdog. Over usbipd the card can stall silently: it stays "attached" but nothing is sent or

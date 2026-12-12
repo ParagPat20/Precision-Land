@@ -57,11 +57,18 @@ start_video() {
   fi
 }
 
-# 2. Telemetry Multiplexer (MAVProxy / MAVLink Router)
+# 2. Telemetry Multiplexer: mavlink-router (C, light on CPU) when installed, else MAVProxy.
+# MAVProxy maxed out a CPU core during log downloads and capped them at ~185 KB/s.
+ROUTER_CONF="${SCRIPT_DIR}/mavlink-router.conf"
 start_mavlink() {
   if ! tmux has-session -t "${SESSION_MAV}" 2>/dev/null; then
-    echo "[SERVICE] Launching MAVLink telemetry multiplexer..."
-    tmux new-session -d -s "${SESSION_MAV}" "${MAVPROXY_SH}"
+    if command -v mavlink-routerd >/dev/null && [[ -f "${ROUTER_CONF}" ]]; then
+      echo "[SERVICE] Launching MAVLink router (mavlink-routerd)..."
+      tmux new-session -d -s "${SESSION_MAV}" "mavlink-routerd -c ${ROUTER_CONF}"
+    else
+      echo "[SERVICE] Launching MAVLink telemetry multiplexer (MAVProxy)..."
+      tmux new-session -d -s "${SESSION_MAV}" "${MAVPROXY_SH}"
+    fi
     sleep 2
   fi
 }

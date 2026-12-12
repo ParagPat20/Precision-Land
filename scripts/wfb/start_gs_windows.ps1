@@ -8,6 +8,7 @@
 #   3. keeps WSL running and attaches the Wi-Fi card (follows it to any USB port)
 #   4. runs the ground station and restarts it if it stops
 # Then open QGroundControl: video on UDP 5600, MAVLink on UDP 14550.
+# Drone WebTools over the radio link: http://localhost:8765
 # Stop with Ctrl+C (the card stays attached; `usbipd detach --hardware-id 0bda:a81a` releases it).
 
 # Not 'Stop': Windows PowerShell 5.1 turns usbipd's informational stderr lines into fatal errors.
@@ -31,7 +32,7 @@ if (-not ((Test-Path $cfg) -and (Select-String -Path $cfg -Pattern '^\s*networki
 
 # 2. Link scripts from the repo (line endings fixed; the driver 8812eu.ko stays in /opt/wfb).
 $wslRepo = (& wsl.exe -d $Distro -u root --exec wslpath -a ($RepoWfb -replace '\\', '/')) -replace "`0", ''
-Invoke-Wsl "mkdir -p /opt/wfb && for f in wfb_gs.sh wfb_link.conf mavlink_relay.py wfb_stats.py; do tr -d '\r' < '$wslRepo'/`$f > /opt/wfb/`$f.new && mv -f /opt/wfb/`$f.new /opt/wfb/`$f; done; chmod +x /opt/wfb/*.sh /opt/wfb/*.py; test -f /opt/wfb/8812eu.ko || echo 'MISSING /opt/wfb/8812eu.ko (driver)'; test -r /etc/wfb/gs.key || echo 'MISSING /etc/wfb/gs.key'"
+Invoke-Wsl "mkdir -p /opt/wfb && for f in wfb_gs.sh wfb_link.conf mavlink_relay.py wfb_stats.py tcp_forward.py; do tr -d '\r' < '$wslRepo'/`$f > /opt/wfb/`$f.new && mv -f /opt/wfb/`$f.new /opt/wfb/`$f; done; chmod +x /opt/wfb/*.sh /opt/wfb/*.py; test -f /opt/wfb/8812eu.ko || echo 'MISSING /opt/wfb/8812eu.ko (driver)'; test -r /etc/wfb/gs.key || echo 'MISSING /etc/wfb/gs.key'"
 
 # 3. Keep WSL up (usbipd can only attach to a running distro), then attach the card.
 $keepAlive = Start-Process wsl.exe -ArgumentList "-d $Distro -u root --exec sleep infinity" -WindowStyle Hidden -PassThru
