@@ -49,6 +49,15 @@ PARAM_DEFINITIONS: List[Dict[str, Any]] = [
         "description": "ArUco dictionary the markers were generated from. The landing pad (IDs 3, 6, 10, 11) uses DICT_4X4_50. Applies after the drone service restarts."
     },
     {
+        "name": "PLND_IDLE_DETECT_HZ",
+        "category": "Precision Landing",
+        "default": 5.0,
+        "type": "float",
+        "unit": "Hz",
+        "env_var": "JECH_PLND_IDLE_DETECT_HZ",
+        "description": "Marker detection rate while DISARMED, to keep the Pi cooler on the ground (the video and HUD stay at full frame rate). Armed always detects every frame. 0 = every frame."
+    },
+    {
         "name": "PLND_DUAL_STAGE",
         "category": "Precision Landing",
         "default": False,

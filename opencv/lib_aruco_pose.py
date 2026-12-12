@@ -163,6 +163,14 @@ class ArucoSingleTracker():
         self._aruco_dict  = aruco.getPredefinedDictionary(getattr(aruco, dict_name))
         print(f"[ARUCO] Dictionary: {dict_name}")
 
+        # Detection rate limit: 0 = find markers in every frame. When > 0, frames in between reuse
+        # the last marker corners (pose and drawing are redone, cheap); last_result_fresh says
+        # whether the result came from a new detection.
+        self.detect_interval_s = 0.0
+        self.last_result_fresh = True
+        self._cached_det = None
+        self._last_detect_t = 0.0
+
         # Landing pad (several markers in a known layout), see set_pad(). None = single marker.
         self.pad = None
         self.pad_info = {}
@@ -533,13 +541,19 @@ class ArucoSingleTracker():
             # corners back into this (flipped) picture, where the calibration and the steering
             # signs were set up. Pose is then solved against a mirrored marker model.
             mirror = self.mirror_axis()
-            det_gray = gray if mirror is None else cv2.flip(gray, 0 if mirror == "v" else 1)
-            if self._use_new_api:
+            now_det = time.time()
+            reuse = (self.detect_interval_s > 0 and self._cached_det is not None
+                     and now_det - self._last_detect_t < self.detect_interval_s)
+            self.last_result_fresh = not reuse
+            det_gray = None if reuse else (gray if mirror is None else cv2.flip(gray, 0 if mirror == "v" else 1))
+            if reuse:
+                corners, ids = self._cached_det
+            elif self._use_new_api:
                 corners, ids, rejected = self._detector.detectMarkers(det_gray)
             else:
                 corners, ids, rejected = aruco.detectMarkers(image=det_gray, dictionary=self._aruco_dict,
                                 parameters=self._parameters)
-            if mirror is not None and ids is not None:
+            if not reuse and mirror is not None and ids is not None:
                 h_img, w_img = gray.shape[:2]
                 moved = []
                 for c in corners:
@@ -550,6 +564,9 @@ class ArucoSingleTracker():
                         c[..., 0] = (w_img - 1) - c[..., 0]
                     moved.append(c)
                 corners = moved
+            if not reuse:
+                self._cached_det = (corners, ids)
+                self._last_detect_t = now_det
                             
             if self.pad is not None:
                 pad_res = self._track_pad(frame, corners, ids)

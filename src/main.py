@@ -1673,9 +1673,13 @@ def draw_steer_dial(frame, fwd_cm, right_cm, full_scale_cm=50.0, on_target_cm=5.
     h, w = frame.shape[:2]
     r = int(min(w, h) * 0.11)
     cx, cy = w - r - 25, h // 2
-    overlay = frame.copy()
-    cv2.circle(overlay, (cx, cy), r + 8, (0, 0, 0), -1)
-    cv2.addWeighted(overlay, 0.45, frame, 0.55, 0, frame)
+    # Shade only the dial's own square (copying the whole picture every frame costs CPU).
+    x0, y0 = max(0, cx - r - 8), max(0, cy - r - 8)
+    x1, y1 = min(w, cx + r + 9), min(h, cy + r + 9)
+    roi = frame[y0:y1, x0:x1]
+    shade = roi.copy()
+    cv2.circle(shade, (cx - x0, cy - y0), r + 8, (0, 0, 0), -1)
+    cv2.addWeighted(shade, 0.45, roi, 0.55, 0, roi)
     cv2.circle(frame, (cx, cy), r, (200, 200, 200), 1, cv2.LINE_AA)
     cv2.circle(frame, (cx, cy), max(3, int(r * on_target_cm / full_scale_cm)), (0, 255, 0), 1, cv2.LINE_AA)
     # Drone: small triangle, nose up.
@@ -2211,6 +2215,10 @@ while True:
             marker_found, x_cm, y_cm, z_cm = (False, 0.0, 0.0, 0.0)
             time.sleep(0.05)
         else:
+            # Disarmed: detect at PLND_IDLE_DETECT_HZ to save heat; armed: every frame.
+            idle_hz = float(config_manager.get("PLND_IDLE_DETECT_HZ", 5.0) or 0.0)
+            aruco_tracker.detect_interval_s = (
+                0.0 if getattr(vehicle, "armed", False) or idle_hz <= 0 else 1.0 / idle_hz)
             track_res = aruco_tracker.track(loop=False)
             if track_res is not None and len(track_res) == 4:
                 marker_found, x_cm, y_cm, z_cm = track_res
@@ -2289,8 +2297,12 @@ while True:
             except Exception:
                 pass
     
-        # Update detection buffer
-        if marker_found:
+        # Update detection buffer (only from a new detection; a reused one is not new evidence,
+        # and must not be sent to the flight controller as a fresh fix).
+        fresh = bool(getattr(aruco_tracker, "last_result_fresh", True))
+        if not fresh:
+            pass
+        elif marker_found:
             # Marker detected - append 1 and update last known position
             detection_buffer.append(1)
             x_uav_cm, y_uav_cm, z_uav_cm = camera_to_uav(x_cm, y_cm, z_cm)
@@ -2308,7 +2320,7 @@ while True:
         # Send only a detection from THIS frame. ArduPilot timestamps LANDING_TARGET on arrival,
         # so re-sending an old body-frame position after the vehicle has moved or rotated would
         # look like a fresh, wrong fix. Between detections ArduPilot's estimator coasts on its own.
-        if marker_found and confidence_score >= confidence_threshold:
+        if fresh and marker_found and confidence_score >= confidence_threshold:
             x_uav_cm, y_uav_cm, z_uav_cm = last_known_position
             dist_m = math.sqrt(x_uav_cm**2 + y_uav_cm**2 + z_uav_cm**2) * 0.01
         
