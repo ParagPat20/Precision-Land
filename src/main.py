@@ -1654,7 +1654,20 @@ def camera_to_uav(x_cam, y_cam, z_cam):
 
     return x_uav, y_uav, z_uav
 
-def draw_steer_dial(frame, fwd_cm, right_cm, full_scale_cm=50.0, on_target_cm=5.0):
+def body_to_level(fwd_cm, right_cm, down_cm, attitude):
+    """Body FRD vector -> level frame (roll and pitch removed, heading kept). None without attitude."""
+    roll = getattr(attitude, "roll", None)
+    pitch = getattr(attitude, "pitch", None)
+    if roll is None or pitch is None:
+        return None
+    cr, sr, cp, sp = math.cos(roll), math.sin(roll), math.cos(pitch), math.sin(pitch)
+    # R = Ry(pitch) * Rx(roll), the yaw-free part of ArduPilot's body-to-NED rotation.
+    y1 = cr * right_cm - sr * down_cm
+    z1 = sr * right_cm + cr * down_cm
+    return (cp * fwd_cm + sp * z1, y1, -sp * fwd_cm + cp * z1)
+
+
+def draw_steer_dial(frame, fwd_cm, right_cm, full_scale_cm=50.0, on_target_cm=5.0, frame_label=""):
     """Dial on the right of the video: the drone seen from above, nose up, and an arrow to the
     target = the way precision landing moves the drone (body frame, independent of the picture)."""
     h, w = frame.shape[:2]
@@ -1670,6 +1683,9 @@ def draw_steer_dial(frame, fwd_cm, right_cm, full_scale_cm=50.0, on_target_cm=5.
     tri = np.array([[cx, cy - s], [cx - int(s * 0.7), cy + int(s * 0.7)], [cx + int(s * 0.7), cy + int(s * 0.7)]], np.int32)
     cv2.fillPoly(frame, [tri], (255, 255, 255), cv2.LINE_AA)
     cv2.putText(frame, "NOSE", (cx - 22, cy - r - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1, cv2.LINE_AA)
+    if frame_label:
+        (lw, _), _ = cv2.getTextSize(frame_label, cv2.FONT_HERSHEY_SIMPLEX, 0.4, 1)
+        cv2.putText(frame, frame_label, (cx - lw // 2, cy + r - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (200, 200, 200), 1, cv2.LINE_AA)
     dist = math.hypot(fwd_cm, right_cm)
     if dist <= on_target_cm:
         color, label = (0, 255, 0), "ON TARGET"
@@ -2229,10 +2245,17 @@ while True:
                 if marker_found:
                     # Where the target is from the drone = the way precision landing will move it.
                     try:
-                        fx_cm, fy_cm, _ = camera_to_uav(x_cm, y_cm, z_cm)
-                        tag_str += (f" | GO {'FWD' if fx_cm >= 0 else 'BACK'} {abs(fx_cm):.0f} "
-                                    f"{'RIGHT' if fy_cm >= 0 else 'LEFT'} {abs(fy_cm):.0f}")
-                        draw_steer_dial(frame, fx_cm, fy_cm)
+                        fx_cm, fy_cm, fz_cm = camera_to_uav(x_cm, y_cm, z_cm)
+                        # Show it along the ground (roll and pitch removed, heading kept), as the
+                        # flight controller sees it after applying its own attitude.
+                        level = body_to_level(fx_cm, fy_cm, fz_cm, getattr(vehicle, "attitude", None))
+                        frame_label = "GROUND"
+                        if level is None:
+                            level, frame_label = (fx_cm, fy_cm, fz_cm), "BODY"
+                        gx_cm, gy_cm, _ = level
+                        tag_str += (f" | GO {'FWD' if gx_cm >= 0 else 'BACK'} {abs(gx_cm):.0f} "
+                                    f"{'RIGHT' if gy_cm >= 0 else 'LEFT'} {abs(gy_cm):.0f}")
+                        draw_steer_dial(frame, gx_cm, gy_cm, frame_label=frame_label)
                     except Exception:
                         pass
                 hud_text = (f"{mode_str} | {armed_str} | ALT:{_fmt(alt_m, '.1f')}m | "
