@@ -87,8 +87,13 @@ start_precision_land() {
   if ! tmux has-session -t "${SESSION_PL}" 2>/dev/null; then
     echo "[SERVICE] Launching Precision-Land autonomy engine (Raspberry Pi AI Camera IMX500)..."
     tmux new-session -d -s "${SESSION_PL}" -c "${PROJECT_DIR}"
-    # Runs headless with vertical flip enabled
-    tmux send-keys -t "${SESSION_PL}" "${PYTHON_CMD} ${MAIN_PY} --no-video --vflip" C-m
+    # Runs headless with vertical flip enabled. With mavlink-router the program connects out
+    # to the router (udpout) so its heartbeats wake the FC link; MAVProxy pushes to udpin.
+    local connect=""
+    if command -v mavlink-routerd >/dev/null && [[ -f "${ROUTER_CONF}" ]]; then
+      connect="JECH_MAVLINK_CONNECT=udpout:127.0.0.1:14555 "
+    fi
+    tmux send-keys -t "${SESSION_PL}" "${connect}${PYTHON_CMD} ${MAIN_PY} --no-video --vflip" C-m
   fi
 }
 
