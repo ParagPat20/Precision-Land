@@ -16,17 +16,45 @@ def _param(name, default):
         return default
 
 
-# Parking-sensor style proximity beeps: same pitch throughout, gaps shrink as the ground
-# gets closer, then one continuous tone.
+def _param_str(name, default):
+    if _config is None:
+        return default
+    try:
+        return str(_config.get(name, default) or default)
+    except Exception:
+        return default
+
+
+# Car reversing-style proximity tune: a short rhythm (PROX_BEEP_PATTERN) repeats at one
+# pitch, the pause between repeats shrinks as the ground gets closer, then one continuous
+# tone. In the pattern "_" is a beep and "." a short gap, so "_._.__." = beep, beep, beeeep.
 PROX_TONE_HZ = 1760     # A6
-PROX_BEEP_S = 0.08
-PROX_GAP_FAR_S = 0.8    # gap at PROX_BEEP_START_M
-PROX_GAP_NEAR_S = 0.05  # gap just above PROX_BEEP_SOLID_M
+PROX_BEEP_UNIT_S = 0.12  # length of one "_"
+PROX_GAP_UNIT_S = 0.08   # length of one "."
+PROX_GAP_FAR_S = 0.8    # pause between repeats at PROX_BEEP_START_M
+PROX_GAP_NEAR_S = 0.05  # pause just above PROX_BEEP_SOLID_M
+
+
+def proximity_phrase(pattern):
+    """Pattern string -> [(on, seconds), ...] with runs merged; any other character is ignored."""
+    segs = []
+    for ch in str(pattern):
+        if ch == "_":
+            on, dur = True, PROX_BEEP_UNIT_S
+        elif ch == ".":
+            on, dur = False, PROX_GAP_UNIT_S
+        else:
+            continue
+        if segs and segs[-1][0] == on:
+            segs[-1][1] += dur
+        else:
+            segs.append([on, dur])
+    return [tuple(x) for x in segs] or [(True, PROX_BEEP_UNIT_S)]
 
 
 def proximity_gap(dist, start_m, solid_m):
-    """Silence between beeps for a height above ground: None = no beeping, 0 = continuous.
-    The gap shrinks in step with the distance, like a car's parking sensor."""
+    """Pause between repeats of the tune for a height above ground: None = no beeping,
+    0 = continuous tone. The pause shrinks in step with the distance."""
     if dist is None or dist >= start_m:
         return None
     if dist <= solid_m:
@@ -485,6 +513,7 @@ class DroneAlarmController(threading.Thread):
         self.current_state = DroneLEDController.STATE_DISARMED
         self.current_alt = 0.0
         self.ground_dist = None      # LiDAR height above ground (m), None if no fresh reading
+        self.prox_slot = 0           # position in the proximity tune; len(phrase) = the pause
         self.takeoff_until = 0.0
         self.buzzer_is_high = False
         self.next_toggle_time = 0.0
@@ -677,25 +706,30 @@ class DroneAlarmController(threading.Thread):
                             self.buzzer.tone(PROX_TONE_HZ)
                             self.buzzer_is_high = True
                         self.next_toggle_time = 0.0
+                        self.prox_slot = 0
                     else:
-                        self._set_buzzer_reason("ground proximity beeps")
+                        self._set_buzzer_reason("ground proximity tune")
+                        phrase = proximity_phrase(_param_str("PROX_BEEP_PATTERN", "_._.__."))
+                        in_pause = self.prox_slot == 0 and self.next_toggle_time > 0
                         if now >= self.next_toggle_time:
-                            if self.buzzer_is_high:
-                                self.buzzer.value = False
-                                self.buzzer_is_high = False
-                                self.next_toggle_time = now + gap
-                            else:
+                            slot = self.prox_slot % (len(phrase) + 1)
+                            on, dur = phrase[slot] if slot < len(phrase) else (False, gap)
+                            if on and not self.buzzer_is_high:
                                 self.buzzer.tone(PROX_TONE_HZ)
-                                self.buzzer_is_high = True
-                                self.next_toggle_time = now + PROX_BEEP_S
-                        elif not self.buzzer_is_high and self.next_toggle_time - now > gap:
-                            # Got closer during a long gap: cut it short.
+                            elif not on and self.buzzer_is_high:
+                                self.buzzer.value = False
+                            self.buzzer_is_high = on
+                            self.next_toggle_time = now + dur
+                            self.prox_slot = (slot + 1) % (len(phrase) + 1)
+                        elif in_pause and self.next_toggle_time - now > gap:
+                            # Got closer during a long pause: cut it short.
                             self.next_toggle_time = now + gap
                     time.sleep(0.01)
                 else:
                     self.buzzer.value = False
                     self.buzzer_is_high = False
                     self.next_toggle_time = 0.0
+                    self.prox_slot = 0
                     self._set_buzzer_reason(None)
                     time.sleep(0.1)
 
