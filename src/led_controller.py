@@ -47,7 +47,8 @@ import board
 import neopixel
 
 # LED strip configuration
-S1_PIN         = board.D10    # Left Ring (SPI MOSI - GPIO 10)
+# GPIO 10 (header pin 19) used to drive the left ring; it now switches the rear light
+# through a MOSFET (see RearLight below).
 S2_PIN         = board.D18    # Right Ring
 S3_PIN         = board.D12    # Eyes
 RING_COUNT     = 8
@@ -105,6 +106,76 @@ def wheel(pos):
     pos -= 170
     return (pos * 3, 0, 255 - pos * 3)
 
+REAR_LIGHT_GPIO = 10      # BCM number, header pin 19; gate of the rear-light MOSFET
+REAR_LIGHT_DUTY = 50.0    # brightness in percent (PWM)
+REAR_LIGHT_PWM_HZ = 500
+REAR_FLASH_PERIOD_S = 1.0
+REAR_FLASHES = [(0.0, 0.06), (0.18, 0.06)]   # (start, length) in each period: double flash
+
+
+class RearLight(threading.Thread):
+    """Rear flasher on GPIO 10 through a MOSFET: a double flash every second at
+    REAR_LIGHT_DUTY brightness, timed in its own 10 ms loop so the flashes stay even."""
+
+    def __init__(self, gpio=REAR_LIGHT_GPIO):
+        super().__init__(daemon=True)
+        import lgpio
+        self._lg = lgpio
+        self.gpio = gpio
+        self.handle = None
+        self._is_on = None
+        self._stop = threading.Event()
+        last_err = None
+        for chip in (0, 4):
+            try:
+                h = lgpio.gpiochip_open(chip)
+            except Exception as e:
+                last_err = e
+                continue
+            try:
+                lgpio.gpio_claim_output(h, gpio, 0)
+                self.handle = h
+                break
+            except Exception as e:
+                last_err = e
+                lgpio.gpiochip_close(h)
+        if self.handle is None:
+            raise RuntimeError(f"cannot claim GPIO {gpio}: {last_err}")
+        self.start()
+
+    def _set(self, on):
+        if on == self._is_on:
+            return
+        self._is_on = on
+        if on:
+            self._lg.tx_pwm(self.handle, self.gpio, REAR_LIGHT_PWM_HZ, REAR_LIGHT_DUTY)
+        else:
+            self._lg.tx_pwm(self.handle, self.gpio, 0, 0)
+            self._lg.gpio_write(self.handle, self.gpio, 0)
+
+    def run(self):
+        while not self._stop.is_set():
+            t = time.time() % REAR_FLASH_PERIOD_S
+            try:
+                self._set(any(s <= t < s + n for s, n in REAR_FLASHES))
+            except Exception as e:
+                print(f"[LED] Rear light error: {e}")
+                time.sleep(1)
+            time.sleep(0.01)
+
+    def close(self):
+        self._stop.set()
+        if self.is_alive():
+            self.join(timeout=0.5)
+        try:
+            self._lg.tx_pwm(self.handle, self.gpio, 0, 0)
+            self._lg.gpio_write(self.handle, self.gpio, 0)
+            self._lg.gpio_free(self.handle, self.gpio)
+            self._lg.gpiochip_close(self.handle)
+        except Exception:
+            pass
+
+
 class DroneLEDController(threading.Thread):
     # States
     STATE_DISARMED       = "DISARMED"
@@ -131,18 +202,24 @@ class DroneLEDController(threading.Thread):
         
         # Initialize Strips
         try:
-            # S1: Left Ring
-            self.left_ring = neopixel.NeoPixel(S1_PIN, RING_COUNT, brightness=LED_BRIGHTNESS, auto_write=False, pixel_order=LED_ORDER)
+            # S1 (GPIO 10) is the rear light now, not a ring
+            self.left_ring = None
             # S2: Right Ring
             self.right_ring = neopixel.NeoPixel(S2_PIN, RING_COUNT, brightness=LED_BRIGHTNESS, auto_write=False, pixel_order=LED_ORDER)
             # S3: Eyes
             self.eyes = _SolidStrip(neopixel.NeoPixel(S3_PIN, EYE_COUNT, brightness=GPIO12_BRIGHTNESS,
                                                       auto_write=False, pixel_order=LED_ORDER), GPIO12_COLOR)
-            self.strips = [self.left_ring, self.right_ring, self.eyes]
+            self.strips = [self.right_ring, self.eyes]
         except Exception as e:
             print(f"[LED] Error initializing NeoPixels: {e}")
             self.left_ring = self.right_ring = self.eyes = None
             self.strips = []
+
+        try:
+            self.rear = RearLight()
+        except Exception as e:
+            print(f"[LED] Error initializing rear light on GPIO {REAR_LIGHT_GPIO}: {e}")
+            self.rear = None
             
         # Segments for Eyes and Sides
         self.eye_left_indices = [0, 1, 2, 3, 4, 5]
@@ -383,6 +460,19 @@ class DroneLEDController(threading.Thread):
         if self.is_alive():
             self.join(timeout=1.0)
         self.clear_all()
+        if self.rear:
+            self.rear.close()
+
+
+def run_rear_test(seconds=10):
+    """Run the rear flasher alone. The drone service must be stopped first (it owns GPIO 10)."""
+    rear = RearLight()
+    try:
+        print(f"Rear flasher on GPIO {REAR_LIGHT_GPIO} at {REAR_LIGHT_DUTY:.0f}% for {seconds} s")
+        time.sleep(seconds)
+    finally:
+        rear.close()
+        print("Rear light off")
 
 # --- Buzzer Alarm Controller ---
 ALARM_PIN = board.D23
@@ -807,7 +897,9 @@ if __name__ == "__main__":
     # If run directly, perform a test sequence
     # Need sudo to run this effectively on Pi
     import sys
-    if "--buzzer" in sys.argv:
+    if "--rear" in sys.argv:
+        run_rear_test()
+    elif "--buzzer" in sys.argv:
         run_buzzer_demo()
     elif "--proximity" in sys.argv:
         run_proximity_demo()
