@@ -173,7 +173,10 @@ class ServoController:
             raise ImportError(f"STservo_sdk is not available: {_SDK_IMPORT_ERROR}")
 
         self.vehicle = vehicle
+        self._port_request = port_name
         self.port_name = resolve_servo_port(port_name)
+        self._port_real = None
+        self._last_port_check = 0.0
         self.baudrate = baudrate
         self.is_mission_active_cb = is_mission_active_cb
         
@@ -378,8 +381,66 @@ class ServoController:
 
         return self._load_saved_state()
 
-    def _connect(self):
+    def _port_is_dead(self):
+        """True when the USB servo adapter has gone or come back as a new device.
+
+        A USB drop (power dip, loose cable) re-creates the adapter as a new ttyACMn, and the
+        by-id link moves to it, while our open file still points at the old, dead device."""
+        if not self.connected or self.portHandler is None:
+            return True
         try:
+            real = os.path.realpath(self.port_name)
+        except Exception:
+            return True
+        if not os.path.exists(real) or (self._port_real and real != self._port_real):
+            return True
+        ser = getattr(self.portHandler, "ser", None)
+        if ser is not None:
+            try:
+                ser.in_waiting  # raises OSError on a device that has gone away
+            except Exception:
+                return True
+        return False
+
+    def check_port_and_reconnect(self, interval=2.0):
+        """Reopen the servo port if the adapter dropped off USB. Rate-limited; safe to call often."""
+        now = time.time()
+        if now - self._last_port_check < interval:
+            return
+        self._last_port_check = now
+        if self.sequence_active:
+            return
+        with self._io_lock:
+            if not self._port_is_dead():
+                return
+            old = self.port_name
+            if self.portHandler is not None:
+                try:
+                    self.portHandler.closePort()
+                except Exception:
+                    pass
+            self.connected = False
+            try:
+                self.port_name = resolve_servo_port(self._port_request)
+            except Exception as e:
+                print(f"[SERVO] Port lost ({old}); adapter not found yet: {e}")
+                return
+            if not self.port_name or not os.path.exists(self.port_name):
+                return
+            if self.port_name in ("/dev/serial0", "/dev/ttyAMA0") and old not in ("/dev/serial0", "/dev/ttyAMA0"):
+                # The USB adapter is still re-enumerating: don't fall back to the Pi's UART.
+                self.port_name = old
+                return
+            print(f"[SERVO] Servo adapter dropped off USB; reopening {self.port_name}...")
+            self._connect()
+
+    def _connect(self):
+        self.connected = False
+        try:
+            try:
+                self._port_real = os.path.realpath(self.port_name)
+            except Exception:
+                self._port_real = None
             self.portHandler = PortHandler(self.port_name)
             self.stsHandler = sts(self.portHandler)
             self.scsHandler = scscl(self.portHandler)
@@ -1463,6 +1524,9 @@ class ServoController:
         print("[SERVO] Monitor loop started successfully.")
         while self._running:
             try:
+                # Reopen the servo bus if its USB adapter dropped out and came back.
+                self.check_port_and_reconnect()
+
                 # If drone autonomy is paused for manual WebTool testing, skip MAVLink triggers
                 if not getattr(self, "drone_mode_enabled", True):
                     time.sleep(0.2)
