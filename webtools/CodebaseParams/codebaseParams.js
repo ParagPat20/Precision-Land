@@ -74,7 +74,7 @@ function rowsFromCatalog() {
             original_value: p.value,
             unit: p.unit || "-",
             description: p.description || "",
-            choices: p.choices || null,
+            choices: p.choices || p.options || null,   // config_manager sends "options"
             env_var: p.env_var || "",
             is_modified: isModified,
             is_custom: isCustom
