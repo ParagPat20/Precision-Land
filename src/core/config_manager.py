@@ -23,16 +23,16 @@ PARAM_DEFINITIONS: List[Dict[str, Any]] = [
     {
         "name": "PLND_TARGET_ID",
         "category": "Precision Landing",
-        "default": 72,
+        "default": 132,
         "type": "int",
         "unit": "ID",
         "env_var": "JECH_PLND_TARGET_ID",
-        "description": "Primary ArUco marker ID to track for precision landing (standard: 72 or 0)."
+        "description": "Primary ArUco marker ID to track for precision landing when the dual-stage pad mode is off."
     },
     {
         "name": "PLND_MARKER_SIZE",
         "category": "Precision Landing",
-        "default": 10.0,
+        "default": 21.5,
         "type": "float",
         "unit": "cm",
         "env_var": "JECH_PLND_MARKER_SIZE",
@@ -41,7 +41,7 @@ PARAM_DEFINITIONS: List[Dict[str, Any]] = [
     {
         "name": "PLND_ARUCO_DICT",
         "category": "Precision Landing",
-        "default": "DICT_ARUCO_ORIGINAL",
+        "default": "DICT_4X4_50",
         "type": "choice",
         "options": ["DICT_ARUCO_ORIGINAL", "DICT_4X4_50", "DICT_4X4_100", "DICT_4X4_250", "DICT_4X4_1000",
                     "DICT_5X5_50", "DICT_5X5_250", "DICT_6X6_250"],
@@ -60,7 +60,7 @@ PARAM_DEFINITIONS: List[Dict[str, Any]] = [
     {
         "name": "PLND_DUAL_STAGE",
         "category": "Precision Landing",
-        "default": False,
+        "default": True,
         "type": "bool",
         "env_var": "JECH_PLND_DUAL_STAGE",
         "description": "Landing pad mode: track the big, small and guide markers together as one pad and steer the camera over the small marker's centre. Above PLND_HANDOVER_ALT the big marker is used, below it the small and guide markers (either group alone when the other is not seen). Off = single marker PLND_TARGET_ID. Applies after restart."
@@ -68,16 +68,16 @@ PARAM_DEFINITIONS: List[Dict[str, Any]] = [
     {
         "name": "PLND_BIG_MARKER_ID",
         "category": "Precision Landing",
-        "default": 0,
+        "default": 3,
         "type": "int",
         "unit": "ID",
         "env_var": "JECH_PLND_BIG_MARKER_ID",
-        "description": "ArUco ID for the large 350mm approach marker located in the middle of the dock."
+        "description": "ArUco ID for the big approach marker on the landing pad (pad: ID 3, 50 cm)."
     },
     {
         "name": "PLND_BIG_MARKER_SIZE",
         "category": "Precision Landing",
-        "default": 35.0,
+        "default": 50.0,
         "type": "float",
         "unit": "cm",
         "env_var": "JECH_PLND_BIG_MARKER_SIZE",
@@ -86,16 +86,16 @@ PARAM_DEFINITIONS: List[Dict[str, Any]] = [
     {
         "name": "PLND_SMALL_MARKER_ID",
         "category": "Precision Landing",
-        "default": 1,
+        "default": 11,
         "type": "int",
         "unit": "ID",
         "env_var": "JECH_PLND_SMALL_MARKER_ID",
-        "description": "ArUco ID for the small 100mm terminal touchdown marker."
+        "description": "ArUco ID for the small touchdown marker on the landing pad (pad: ID 11, 15 cm)."
     },
     {
         "name": "PLND_SMALL_MARKER_SIZE",
         "category": "Precision Landing",
-        "default": 10.0,
+        "default": 15.0,
         "type": "float",
         "unit": "cm",
         "env_var": "JECH_PLND_SMALL_MARKER_SIZE",
@@ -104,7 +104,7 @@ PARAM_DEFINITIONS: List[Dict[str, Any]] = [
     {
         "name": "PLND_SMALL_FWD_OFFSET",
         "category": "Precision Landing",
-        "default": 25.0,
+        "default": 0.0,
         "type": "float",
         "unit": "cm",
         "env_var": "JECH_PLND_SMALL_FWD_OFFSET",
@@ -149,7 +149,7 @@ PARAM_DEFINITIONS: List[Dict[str, Any]] = [
     {
         "name": "PLND_HANDOVER_ALT",
         "category": "Precision Landing",
-        "default": 3.0,
+        "default": 2.8,
         "type": "float",
         "unit": "m",
         "env_var": "JECH_PLND_HANDOVER_ALT",
