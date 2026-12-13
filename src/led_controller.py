@@ -146,11 +146,14 @@ class RearLight(threading.Thread):
     def _set(self, on):
         if on == self._is_on:
             return
+        was_on = self._is_on
         self._is_on = on
         if on:
             self._lg.tx_pwm(self.handle, self.gpio, REAR_LIGHT_PWM_HZ, REAR_LIGHT_DUTY)
         else:
-            self._lg.tx_pwm(self.handle, self.gpio, 0, 0)
+            # tx_pwm(0, 0) is only valid while PWM is running ('bad PWM micros' otherwise)
+            if was_on:
+                self._lg.tx_pwm(self.handle, self.gpio, 0, 0)
             self._lg.gpio_write(self.handle, self.gpio, 0)
 
     def run(self):
@@ -168,8 +171,7 @@ class RearLight(threading.Thread):
         if self.is_alive():
             self.join(timeout=0.5)
         try:
-            self._lg.tx_pwm(self.handle, self.gpio, 0, 0)
-            self._lg.gpio_write(self.handle, self.gpio, 0)
+            self._set(False)
             self._lg.gpio_free(self.handle, self.gpio)
             self._lg.gpiochip_close(self.handle)
         except Exception:
