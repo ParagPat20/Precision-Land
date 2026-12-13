@@ -21,24 +21,6 @@ PARAM_DEFINITIONS: List[Dict[str, Any]] = [
     # 1. PRECISION LANDING & ARUCO TARGETING
     # -------------------------------------------------------------------------
     {
-        "name": "PLND_TARGET_ID",
-        "category": "Precision Landing",
-        "default": 132,
-        "type": "int",
-        "unit": "ID",
-        "env_var": "JECH_PLND_TARGET_ID",
-        "description": "Primary ArUco marker ID to track for precision landing when the dual-stage pad mode is off."
-    },
-    {
-        "name": "PLND_MARKER_SIZE",
-        "category": "Precision Landing",
-        "default": 21.5,
-        "type": "float",
-        "unit": "cm",
-        "env_var": "JECH_PLND_MARKER_SIZE",
-        "description": "Physical side length of the primary ArUco marker in centimeters (e.g., 10.0 cm or 35.0 cm)."
-    },
-    {
         "name": "PLND_ARUCO_DICT",
         "category": "Precision Landing",
         "default": "DICT_4X4_50",
@@ -63,7 +45,7 @@ PARAM_DEFINITIONS: List[Dict[str, Any]] = [
         "default": True,
         "type": "bool",
         "env_var": "JECH_PLND_DUAL_STAGE",
-        "description": "Landing pad mode: track the big, small and guide markers together as one pad and steer the camera over the small marker's centre. Above PLND_HANDOVER_ALT the big marker is used, below it the small and guide markers (either group alone when the other is not seen). Off = single marker PLND_TARGET_ID. Applies after restart."
+        "description": "Landing pad mode: track the big, small and guide markers together as one pad and steer the camera over the small marker's centre. Above PLND_HANDOVER_ALT the big marker is used, below it the small and guide markers (either group alone when the other is not seen). Off = track the small marker (PLND_SMALL_MARKER_ID / _SIZE) alone. Applies after restart."
     },
     {
         "name": "PLND_BIG_MARKER_ID",

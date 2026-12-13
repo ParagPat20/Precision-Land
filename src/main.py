@@ -2022,20 +2022,21 @@ init_firebase_listener()
 #-------------- LANDING MARKER (DYNAMIC CONFIG)
 #--------------------------------------------------    
 # Pull live values from config_manager (fallback to code defaults)
-id_to_find      = int(config_manager.get("PLND_TARGET_ID", 72))
-marker_size     = float(config_manager.get("PLND_MARKER_SIZE", 17.8))
+# Single-marker tracking (pad mode off, and the tracker's base target) uses the small marker.
+id_to_find      = int(config_manager.get("PLND_SMALL_MARKER_ID", 11))
+marker_size     = float(config_manager.get("PLND_SMALL_MARKER_SIZE", 15.0))
 freq_send       = max(1.0, float(config_manager.get("PLND_SEND_FREQ", 10.0)))
 
 # Listener to auto-update tracker when parameters change live via WebTools
 def _on_codebase_param_update(changed_dict):
     global id_to_find, marker_size, freq_send, confidence_threshold
-    if "PLND_TARGET_ID" in changed_dict and aruco_tracker is not None:
-        new_id = int(changed_dict["PLND_TARGET_ID"])
+    if "PLND_SMALL_MARKER_ID" in changed_dict and aruco_tracker is not None:
+        new_id = int(changed_dict["PLND_SMALL_MARKER_ID"])
         id_to_find = new_id
         aruco_tracker.id_to_find = new_id
         print(f"[LIVE CONFIG] ArUco target ID auto-updated to: {new_id}", flush=True)
-    if "PLND_MARKER_SIZE" in changed_dict and aruco_tracker is not None:
-        new_sz = float(changed_dict["PLND_MARKER_SIZE"])
+    if "PLND_SMALL_MARKER_SIZE" in changed_dict and aruco_tracker is not None:
+        new_sz = float(changed_dict["PLND_SMALL_MARKER_SIZE"])
         marker_size = new_sz
         aruco_tracker.marker_size = new_sz
         print(f"[LIVE CONFIG] ArUco marker size auto-updated to: {new_sz} cm", flush=True)
@@ -2253,7 +2254,7 @@ while True:
                     tag_str = (f"PAD {pad['stage']} {','.join(str(i) for i in pad['used'])} "
                                f"Z{_fmt(z_cm, '.0f')}cm HDG{pad['heading_deg']:+.0f}") if marker_found and pad else "SEARCHING PAD"
                 else:
-                    target_id = getattr(aruco_tracker, "id_to_find", None) or config_manager.get("PLND_TARGET_ID", "?")
+                    target_id = getattr(aruco_tracker, "id_to_find", None) or config_manager.get("PLND_SMALL_MARKER_ID", "?")
                     tag_str = f"LOCKED #{target_id} (Z: {_fmt(z_cm, '.0f')}cm)" if marker_found else "SEARCHING"
                 if marker_found:
                     # Where the target is from the drone = the way precision landing will move it.
