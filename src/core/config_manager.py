@@ -666,6 +666,33 @@ PARAM_DEFINITIONS: List[Dict[str, Any]] = [
         "env_var": "JECH_PROX_BEEP_SOLID_M",
         "description": "Below this height the proximity beeps become one continuous tone, until the drone disarms."
     },
+    {
+        "name": "REAR_LIGHT_STYLE",
+        "category": "System Services",
+        "default": "double_strobe",
+        "type": "string",
+        "options": ["double_strobe", "single_strobe", "triple_strobe", "blink", "breathe", "steady", "off"],
+        "env_var": "JECH_REAR_LIGHT_STYLE",
+        "description": "Rear light on GPIO 10 (header pin 19, through a MOSFET), applied immediately. Strobe styles give short flashes once per cycle, 'blink' is half on and half off, 'breathe' fades up and down, 'steady' stays on."
+    },
+    {
+        "name": "REAR_LIGHT_SPEED",
+        "category": "System Services",
+        "default": 60.0,
+        "type": "float",
+        "unit": "per min",
+        "env_var": "JECH_REAR_LIGHT_SPEED",
+        "description": "Rear light cycles per minute (10 to 300): flashes, blinks or breaths. 60 = once a second."
+    },
+    {
+        "name": "REAR_LIGHT_BRIGHTNESS",
+        "category": "System Services",
+        "default": 75,
+        "type": "int",
+        "unit": "%",
+        "env_var": "JECH_REAR_LIGHT_BRIGHTNESS",
+        "description": "Rear light brightness in percent (PWM), 0 to 100."
+    },
 
     # -------------------------------------------------------------------------
     # 7. LOG TRANSFER & DOWNLOADING

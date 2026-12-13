@@ -107,15 +107,39 @@ def wheel(pos):
     return (pos * 3, 0, 255 - pos * 3)
 
 REAR_LIGHT_GPIO = 10      # BCM number, header pin 19; gate of the rear-light MOSFET
-REAR_LIGHT_DUTY = 50.0    # brightness in percent (PWM)
 REAR_LIGHT_PWM_HZ = 500
-REAR_FLASH_PERIOD_S = 1.0
-REAR_FLASHES = [(0.0, 0.06), (0.18, 0.06)]   # (start, length) in each period: double flash
+
+# Strobe styles: (start, length) of each flash in seconds from the start of a cycle.
+REAR_STROBES = {
+    "single_strobe": [(0.0, 0.08)],
+    "double_strobe": [(0.0, 0.06), (0.18, 0.06)],
+    "triple_strobe": [(0.0, 0.05), (0.13, 0.05), (0.26, 0.05)],
+}
+
+
+def rear_level(style, t, period):
+    """Brightness factor 0..1 for a style at time t (s)."""
+    import math
+    phase = (t % period) / period
+    if style == "off":
+        return 0.0
+    if style == "steady":
+        return 1.0
+    if style == "blink":
+        return 1.0 if phase < 0.5 else 0.0
+    if style == "breathe":
+        return (1 - math.cos(2 * math.pi * phase)) / 2
+    flashes = REAR_STROBES.get(style, REAR_STROBES["double_strobe"])
+    span = flashes[-1][0] + flashes[-1][1]
+    scale = min(1.0, 0.8 * period / span)   # fast speeds squeeze the flashes to fit the cycle
+    tc = t % period
+    return 1.0 if any(s * scale <= tc < (s + n) * scale for s, n in flashes) else 0.0
 
 
 class RearLight(threading.Thread):
-    """Rear flasher on GPIO 10 through a MOSFET: a double flash every second at
-    REAR_LIGHT_DUTY brightness, timed in its own 10 ms loop so the flashes stay even."""
+    """Rear light on GPIO 10 through a MOSFET. Style, speed and brightness come from the
+    WebTools parameters REAR_LIGHT_STYLE / _SPEED / _BRIGHTNESS and apply immediately.
+    Timed in its own 10 ms loop so short strobe flashes stay even."""
 
     def __init__(self, gpio=REAR_LIGHT_GPIO):
         super().__init__(daemon=True)
@@ -143,24 +167,42 @@ class RearLight(threading.Thread):
             raise RuntimeError(f"cannot claim GPIO {gpio}: {last_err}")
         self.start()
 
-    def _set(self, on):
-        if on == self._is_on:
+    def _set(self, duty):
+        """duty in whole percent: 0 = off, 100 = fully on, between = PWM."""
+        if duty == self._is_on:
             return
-        was_on = self._is_on
-        self._is_on = on
-        if on:
-            self._lg.tx_pwm(self.handle, self.gpio, REAR_LIGHT_PWM_HZ, REAR_LIGHT_DUTY)
-        else:
-            # tx_pwm(0, 0) is only valid while PWM is running ('bad PWM micros' otherwise)
-            if was_on:
-                self._lg.tx_pwm(self.handle, self.gpio, 0, 0)
-            self._lg.gpio_write(self.handle, self.gpio, 0)
+        pwm_running = self._is_on is not None and 0 < self._is_on < 100
+        self._is_on = duty
+        if 0 < duty < 100:
+            self._lg.tx_pwm(self.handle, self.gpio, REAR_LIGHT_PWM_HZ, float(duty))
+            return
+        # tx_pwm(0, 0) is only valid while PWM is running ('bad PWM micros' otherwise)
+        if pwm_running:
+            self._lg.tx_pwm(self.handle, self.gpio, 0, 0)
+        self._lg.gpio_write(self.handle, self.gpio, 1 if duty >= 100 else 0)
+
+    @staticmethod
+    def _settings():
+        style = "double_strobe"
+        if _config is not None:
+            try:
+                style = str(_config.get("REAR_LIGHT_STYLE", style)).strip().lower()
+            except Exception:
+                pass
+        speed = min(300.0, max(10.0, _param("REAR_LIGHT_SPEED", 60.0)))
+        bright = min(100.0, max(0.0, _param("REAR_LIGHT_BRIGHTNESS", 75.0)))
+        return style, 60.0 / speed, bright
 
     def run(self):
+        style, period, bright = self._settings()
+        next_read = 0.0
         while not self._stop.is_set():
-            t = time.time() % REAR_FLASH_PERIOD_S
+            now = time.time()
             try:
-                self._set(any(s <= t < s + n for s, n in REAR_FLASHES))
+                if now >= next_read:
+                    style, period, bright = self._settings()
+                    next_read = now + 0.5
+                self._set(int(round(bright * rear_level(style, now, period))))
             except Exception as e:
                 print(f"[LED] Rear light error: {e}")
                 time.sleep(1)
@@ -171,7 +213,7 @@ class RearLight(threading.Thread):
         if self.is_alive():
             self.join(timeout=0.5)
         try:
-            self._set(False)
+            self._set(0)
             self._lg.gpio_free(self.handle, self.gpio)
             self._lg.gpiochip_close(self.handle)
         except Exception:
@@ -470,7 +512,8 @@ def run_rear_test(seconds=10):
     """Run the rear flasher alone. The drone service must be stopped first (it owns GPIO 10)."""
     rear = RearLight()
     try:
-        print(f"Rear flasher on GPIO {REAR_LIGHT_GPIO} at {REAR_LIGHT_DUTY:.0f}% for {seconds} s")
+        style, period, bright = rear._settings()
+        print(f"Rear light on GPIO {REAR_LIGHT_GPIO}: {style}, {60 / period:.0f}/min, {bright:.0f}% for {seconds} s")
         time.sleep(seconds)
     finally:
         rear.close()
