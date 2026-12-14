@@ -244,10 +244,10 @@ PARAM_DEFINITIONS: List[Dict[str, Any]] = [
     {
         "name": "CAM_VFLIP",
         "category": "Camera & Vision",
-        "default": True,
+        "default": False,
         "type": "bool",
         "env_var": "JECH_VFLIP",
-        "description": "Vertically flip camera image in software (required when camera is mounted upside down/rotated). Applied when the camera starts: restart Precision-Land after changing it. Landing coordinate signs follow the flip actually in use."
+        "description": "Flip the camera picture top-to-bottom in software. Off for the normally mounted camera (picture top = drone nose). Landing signs and the calibration follow the flip automatically. Applied when the camera starts: restart Precision-Land after changing it."
     },
     {
         "name": "CAM_HFLIP",
@@ -255,7 +255,7 @@ PARAM_DEFINITIONS: List[Dict[str, Any]] = [
         "default": False,
         "type": "bool",
         "env_var": "JECH_HFLIP",
-        "description": "Horizontally flip camera image in software. Applied when the camera starts: restart Precision-Land after changing it. Landing coordinate signs follow the flip actually in use."
+        "description": "Flip the camera picture left-to-right in software. Off for the normally mounted camera. Landing signs and the calibration follow the flip automatically. Applied when the camera starts: restart Precision-Land after changing it."
     },
     {
         "name": "CAM_FLIP_X",
@@ -263,7 +263,7 @@ PARAM_DEFINITIONS: List[Dict[str, Any]] = [
         "default": False,
         "type": "bool",
         "env_var": "JECH_FLIP_X",
-        "description": "Extra manual inversion of the camera X axis in the camera-to-body transform, on top of the automatic flip compensation."
+        "description": "Extra manual inversion of the camera X axis (picture right = drone right) in the camera-to-body transform, on top of the automatic flip compensation. Normally off."
     },
     {
         "name": "CAM_FLIP_Y",
@@ -271,7 +271,7 @@ PARAM_DEFINITIONS: List[Dict[str, Any]] = [
         "default": False,
         "type": "bool",
         "env_var": "JECH_FLIP_Y",
-        "description": "Extra manual inversion of the camera Y axis in the camera-to-body transform, on top of the automatic flip compensation."
+        "description": "Extra manual inversion of the camera Y axis (picture down = drone back) in the camera-to-body transform, on top of the automatic flip compensation. Normally off."
     },
     {
         "name": "CAM_FOCUS_MODE",

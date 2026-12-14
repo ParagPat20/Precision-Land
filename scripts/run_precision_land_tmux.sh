@@ -94,7 +94,7 @@ start_precision_land() {
     if command -v mavlink-routerd >/dev/null && [[ -f "${ROUTER_CONF}" ]]; then
       connect=" --connect udpout:127.0.0.1:14555"
     fi
-    tmux send-keys -t "${SESSION_PL}" "${PYTHON_CMD} ${MAIN_PY} --no-video --vflip${connect}" C-m
+    tmux send-keys -t "${SESSION_PL}" "${PYTHON_CMD} ${MAIN_PY} --no-video${connect}" C-m
   fi
 }
 

@@ -19,7 +19,8 @@ Arguments:
     --fps <fps>                 default: 30
     --rows <nRows>              default: 8 (inner corners of the 9x6-square board)
     --cols <nCols>              default: 5 (inner corners)
-    --vflip / --hflip auto|on|off   default auto: same flip as the drone (CAM_VFLIP / CAM_HFLIP)
+    --vflip / --hflip on|off        default off: calibration files describe the sensor's own,
+                                    unflipped picture (main.py mirrors them for CAM_VFLIP/HFLIP)
     --keep                      keep earlier snapshots (default: delete them at start)
     --raspi                     Force Raspberry Pi camera mode
     --no-raspi                  Force OpenCV camera mode
@@ -56,16 +57,14 @@ __date__ = "16/10/2025 (Updated 28/10/2026)"
 def drone_camera_settings():
     """Flip, frame rate and size the drone's tracker uses (codebase params), so snapshots
     match the frames the calibration is applied to."""
-    settings = {"vflip": True, "hflip": False, "fps": 30, "resolution": "1280x720"}
+    settings = {"vflip": False, "hflip": False, "fps": 30, "resolution": "1280x720"}
     try:
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
         from core.config_manager import config_manager
-        settings["vflip"] = bool(config_manager.get("CAM_VFLIP", True))
-        settings["hflip"] = bool(config_manager.get("CAM_HFLIP", False))
         settings["fps"] = int(config_manager.get("CAM_FPS", 30))
         settings["resolution"] = str(config_manager.get("CAM_RESOLUTION", "1280x720"))
     except Exception as e:
-        print(f"[CAMERA] Codebase params unavailable ({e}); using vflip=on, hflip=off.")
+        print(f"[CAMERA] Codebase params unavailable ({e}); using 30 fps, 1280x720.")
     return settings
 
 
@@ -159,7 +158,7 @@ def save_snaps_picamera2(width=0, height=0, name="snapshot", folder=".", board_s
 
         fileName = "%s/%s_%d_%d_" % (folder, name, eff_w, eff_h)
         print("Using Raspberry Pi Camera (Picamera2)")
-        print(f"[CAMERA] Flip like the drone: vflip={'on' if vflip else 'off'}, hflip={'on' if hflip else 'off'}")
+        print(f"[CAMERA] Picture flip: vflip={'on' if vflip else 'off'}, hflip={'on' if hflip else 'off'}")
         try:
             print(f"[CAMERA] Sensor mode: {cam.camera_configuration().get('sensor', {})}, "
                   f"ScalerCrop: {cam.capture_metadata().get('ScalerCrop')}")
@@ -363,10 +362,10 @@ def main():
     parser.add_argument("--keep", action="store_true",
                         help="Keep earlier snapshots in the folder (default: delete them at start, so a "
                              "calibration never mixes old and new photos)")
-    parser.add_argument("--vflip", choices=["auto", "on", "off"], default="auto",
-                        help="Vertical flip of saved frames (default auto: CAM_VFLIP, as the drone uses)")
-    parser.add_argument("--hflip", choices=["auto", "on", "off"], default="auto",
-                        help="Horizontal flip of saved frames (default auto: CAM_HFLIP)")
+    parser.add_argument("--vflip", choices=["auto", "on", "off"], default="off",
+                        help="Vertical flip of saved frames (default off: calibrate the unflipped picture)")
+    parser.add_argument("--hflip", choices=["auto", "on", "off"], default="off",
+                        help="Horizontal flip of saved frames (default off)")
     args = parser.parse_args()
 
     if not args.keep:

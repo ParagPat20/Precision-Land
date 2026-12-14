@@ -1479,12 +1479,10 @@ parser.add_argument('--resolution', default=str(config_manager.get("CAM_RESOLUTI
 parser.add_argument('--fps', type=int, default=int(config_manager.get("CAM_FPS", 30)), help="Camera target FPS. Default: CAM_FPS from codebase params (%(default)s). The Raspberry Pi AI Camera (IMX500) runs at up to 30 FPS (10 FPS at full 4056x3040).")
 parser.add_argument('--focus', default=os.environ.get('JECH_FOCUS_MODE', 'auto'), choices=['auto', 'continuous', 'manual', 'fixed', 'infinity'], help="Focus mode for 64MP camera: 'auto' (continuous with initial sweep), 'manual'/'fixed' (hyperfocal lock), 'infinity'.")
 parser.add_argument('--lens-pos', type=float, default=float(os.environ.get('JECH_LENS_POSITION', '0.5')), help="Manual lens position in dioptres (0.0=infinity, 0.5=2m hyperfocal, 1.0=1m). Default: 0.5.")
-parser.add_argument('--vflip', action='store_true', default=os.environ.get('JECH_VFLIP', '1').lower() in ('1', 'true', 'yes'), help="Vertically flip camera image for upside-down / rotated camera mounting (default: enabled).")
-parser.add_argument('--no-vflip', dest='vflip', action='store_false', help="Disable vertical flip.")
-parser.add_argument('--hflip', action='store_true', default=os.environ.get('JECH_HFLIP', '0').lower() in ('1', 'true', 'yes'), help="Horizontally flip camera image (default: disabled).")
-parser.add_argument('--no-hflip', dest='hflip', action='store_false', help="Disable horizontal flip.")
-parser.add_argument('--flip-x', action='store_true', default=os.environ.get('JECH_FLIP_X', '0').lower() in ('1', 'true', 'yes'), help="Invert X axis in camera-to-body frame transform.")
-parser.add_argument('--flip-y', action='store_true', default=os.environ.get('JECH_FLIP_Y', '0').lower() in ('1', 'true', 'yes'), help="Invert Y axis in camera-to-body frame transform.")
+parser.add_argument('--vflip', dest='vflip', action='store_true', default=bool(config_manager.get("CAM_VFLIP", False)), help="Flip the camera picture top-to-bottom. Default: CAM_VFLIP (%(default)s). The camera is mounted normally: no flip is needed.")
+parser.add_argument('--no-vflip', dest='vflip', action='store_false', help="No top-to-bottom flip.")
+parser.add_argument('--hflip', dest='hflip', action='store_true', default=bool(config_manager.get("CAM_HFLIP", False)), help="Flip the camera picture left-to-right. Default: CAM_HFLIP (%(default)s).")
+parser.add_argument('--no-hflip', dest='hflip', action='store_false', help="No left-to-right flip.")
 args = parser.parse_args()
 
 if args.no_camera:
@@ -1620,17 +1618,17 @@ def camera_to_uav(x_cam, y_cam, z_cam):
     Transforms marker 3D position from camera coordinates to Drone Body Frame (FRD - Forward, Right, Down).
     Dynamic tilt and offsets are pulled live from config_manager.
     """
-    # Sign compensation must follow the flips the tracker actually applies to the image.
-    # Those are fixed when the camera starts, so read them from the tracker, not from the
-    # live CAM_VFLIP/CAM_HFLIP settings (changing those only takes effect after a restart).
-    # Convention kept from the flown setup: an image vflip inverts X, an hflip inverts Y.
-    # CAM_FLIP_X / CAM_FLIP_Y are extra manual inversions on top.
+    # Undo the picture flips the tracker applies, so x_cam / y_cam are the sensor's own axes
+    # (x = picture right = drone right, y = picture down = drone back, camera mounted normally).
+    # A top-to-bottom flip negates y, a left-to-right flip negates x. The flips are fixed when
+    # the camera starts, so read them from the tracker, not from the live settings.
+    # CAM_FLIP_X / CAM_FLIP_Y are extra manual inversions on top (normally off).
     tracker = aruco_tracker if 'aruco_tracker' in globals() else None
-    image_vflip = bool(getattr(tracker, '_vflip', getattr(args, 'vflip', True)))
+    image_vflip = bool(getattr(tracker, '_vflip', getattr(args, 'vflip', False)))
     image_hflip = bool(getattr(tracker, '_hflip', getattr(args, 'hflip', False)))
-    if image_vflip != bool(config_manager.get("CAM_FLIP_X", False)):
+    if image_hflip != bool(config_manager.get("CAM_FLIP_X", False)):
         x_cam = -x_cam
-    if image_hflip != bool(config_manager.get("CAM_FLIP_Y", False)):
+    if image_vflip != bool(config_manager.get("CAM_FLIP_Y", False)):
         y_cam = -y_cam
 
     # 1. Dynamic Pitch rotation around lateral axis (tilted forward from nadir)
@@ -2082,8 +2080,12 @@ IMX500_PIXEL_UM = 1.55
 IMX500_FULL_W, IMX500_FULL_H = 4056, 3040
 
 
-def load_camera_intrinsics(calib_dir, resolution):
+def load_camera_intrinsics(calib_dir, resolution, vflip=False, hflip=False):
     """Return (camera_matrix, distortion) for the IMX500 at exactly `resolution`.
+
+    The calibration files describe the sensor's own, unflipped picture. When the tracker
+    flips the picture, the principal point and the matching tangential term are mirrored
+    here to match (top-to-bottom: cy -> h-1-cy, p1 -> -p1; left-to-right: cx -> w-1-cx, p2 -> -p2).
 
     Uses opencv/cameraMatrix_imx500_<W>x<H>.txt and cameraDistortion_imx500_<W>x<H>.txt when
     a real calibration at this resolution exists. Otherwise builds nominal intrinsics from
@@ -2095,8 +2097,20 @@ def load_camera_intrinsics(calib_dir, resolution):
     dist_file = path.join(calib_dir, f"cameraDistortion_imx500_{w}x{h}.txt")
     if path.isfile(matrix_file) and path.isfile(dist_file):
         print(f"[CAMERA] Using IMX500 calibration for {w}x{h}: {matrix_file}", flush=True)
-        return (np.loadtxt(matrix_file, delimiter=','),
-                np.loadtxt(dist_file, delimiter=','))
+        camera_matrix = np.loadtxt(matrix_file, delimiter=',')
+        camera_distortion = np.loadtxt(dist_file, delimiter=',').reshape(-1).copy()
+        if vflip:
+            camera_matrix[1, 2] = (h - 1) - camera_matrix[1, 2]
+            if camera_distortion.size > 2:
+                camera_distortion[2] = -camera_distortion[2]
+        if hflip:
+            camera_matrix[0, 2] = (w - 1) - camera_matrix[0, 2]
+            if camera_distortion.size > 3:
+                camera_distortion[3] = -camera_distortion[3]
+        if vflip or hflip:
+            print(f"[CAMERA] Calibration mirrored for the picture flip (vflip={vflip}, hflip={hflip}): "
+                  f"cx {camera_matrix[0, 2]:.1f}, cy {camera_matrix[1, 2]:.1f}", flush=True)
+        return camera_matrix, camera_distortion
 
     # libcamera crops the sensor to the output aspect ratio (keeping the widest field of
     # view) and scales it, so pixels stay square: one scale factor for both axes.
@@ -2119,7 +2133,7 @@ if args.no_camera:
     print("[CAMERA] Disabled via --no-camera option.", flush=True)
 else:
     try:
-        camera_matrix, camera_distortion = load_camera_intrinsics(calib_path, camera_resolution)
+        camera_matrix, camera_distortion = load_camera_intrinsics(calib_path, camera_resolution, args.vflip, args.hflip)
         aruco_tracker = ArucoSingleTracker(
             id_to_find=id_to_find,
             marker_size=marker_size,
