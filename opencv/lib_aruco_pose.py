@@ -73,6 +73,9 @@ import cv2.aruco as aruco
 import time, math
 import threading
 
+# Landing pad: half-width of the big/small marker handover band (camera-to-pad distance, cm).
+PAD_HANDOVER_HYST_CM = 30.0
+
 # Optional Raspberry Pi camera support via Picamera2, with graceful fallback
 try:
     from picamera2 import Picamera2
@@ -342,9 +345,10 @@ class ArucoSingleTracker():
         self.pad_big = {int(i) for i in big_ids}
         self.pad_handover_cm = float(handover_cm)
         self._pad_last_z = None
+        self._pad_high = True
         self.pad_info = {}
         print(f"[ARUCO] Landing pad: markers {sorted(self.pad)}, high-altitude {sorted(self.pad_big)}, "
-              f"handover {self.pad_handover_cm:.0f} cm")
+              f"handover {self.pad_handover_cm:.0f} cm (+/-{PAD_HANDOVER_HYST_CM:.0f} cm)")
 
     def mirror_axis(self):
         """'v' or 'h' when the tracker's picture is a mirror image (one flip only), else None."""
@@ -382,7 +386,17 @@ class ArucoSingleTracker():
 
         big = [i for i in seen if i in self.pad_big]
         small = [i for i in seen if i not in self.pad_big]
-        high = self._pad_last_z is None or self._pad_last_z > self.pad_handover_cm
+        # Hysteresis around the handover distance: switch to the small markers only below
+        # handover - band, and back to the big marker only above handover + band. Hovering
+        # right at the handover height would otherwise flip stage from frame to frame.
+        band = PAD_HANDOVER_HYST_CM
+        if self._pad_last_z is None:
+            high = True
+        elif self._pad_high:
+            high = self._pad_last_z > self.pad_handover_cm - band
+        else:
+            high = self._pad_last_z > self.pad_handover_cm + band
+        self._pad_high = high
         if high:
             use = big or small
         else:
