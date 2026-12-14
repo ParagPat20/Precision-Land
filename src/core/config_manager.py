@@ -140,11 +140,11 @@ PARAM_DEFINITIONS: List[Dict[str, Any]] = [
     {
         "name": "PLND_SEND_FREQ",
         "category": "Precision Landing",
-        "default": 10.0,
+        "default": 15.0,
         "type": "float",
         "unit": "Hz",
         "env_var": "JECH_PLND_SEND_FREQ",
-        "description": "Dispatch rate of MAVLink LANDING_TARGET messages sent to ArduPilot (recommended: 10 to 20 Hz)."
+        "description": "Most LANDING_TARGET messages per second sent to ArduPilot. Every new detection is sent up to this rate; match it to the camera frame rate (15). More fixes = smoother precision landing."
     },
     {
         "name": "PLND_CONF_THRESH",

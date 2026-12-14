@@ -2188,7 +2188,8 @@ except Exception as link_err:
     link_stats = None
     print(f"[LINK STATS] Disabled: {link_err}", flush=True)
                 
-time_0 = time.time()
+time_0 = 0.0
+_plnd_stats = {"t": time.time(), "frames": 0, "found": 0, "sent": 0}
 
 #--- Check mavlink standard
 mavlink20 = 'MAVLINK20' in os.environ
@@ -2326,12 +2327,20 @@ while True:
         # Send only a detection from THIS frame. ArduPilot timestamps LANDING_TARGET on arrival,
         # so re-sending an old body-frame position after the vehicle has moved or rotated would
         # look like a fresh, wrong fix. Between detections ArduPilot's estimator coasts on its own.
+        if fresh:
+            _plnd_stats["frames"] += 1
+            if marker_found:
+                _plnd_stats["found"] += 1
         if fresh and marker_found and confidence_score >= confidence_threshold:
             x_uav_cm, y_uav_cm, z_uav_cm = last_known_position
             dist_m = math.sqrt(x_uav_cm**2 + y_uav_cm**2 + z_uav_cm**2) * 0.01
-        
-            if time.time() >= time_0 + 1.0/freq_send:
+
+            # Send every new detection, up to PLND_SEND_FREQ. The 0.75 margin lets a detection
+            # through when frames arrive exactly at the limit (15 fps against 15 Hz); without it
+            # timing jitter dropped every second frame and ArduPilot got about half the fixes.
+            if time.time() - time_0 >= 0.75 / freq_send:
                 time_0 = time.time()
+                _plnd_stats["sent"] += 1
                 status = "DETECTED" if marker_found else "TRACKING"
                 print(f"[{status}] Conf: {confidence_score:.0f}% | Body FRD 3D: x={x_uav_cm:4.0f}cm y={y_uav_cm:4.0f}cm z={z_uav_cm:4.0f}cm | dist={dist_m:.2f}m", flush=True)
                 send_land_message_v2(
@@ -2347,7 +2356,18 @@ while True:
             # Low confidence or no position data - do not send
             # No print statements to avoid log spam
             pass
-    
+
+        # Every 5 s while the marker is in view: how many frames were processed, how many had
+        # the marker, and how many LANDING_TARGET messages went to the flight controller.
+        _now_stats = time.time()
+        if _now_stats - _plnd_stats["t"] >= 5.0:
+            _span = _now_stats - _plnd_stats["t"]
+            if _plnd_stats["found"]:
+                print(f"[PLND RATE] frames {_plnd_stats['frames'] / _span:.1f}/s | marker found "
+                      f"{_plnd_stats['found'] / _span:.1f}/s | sent to FC {_plnd_stats['sent'] / _span:.1f}/s "
+                      f"(limit {freq_send:.0f} Hz)", flush=True)
+            _plnd_stats.update(t=_now_stats, frames=0, found=0, sent=0)
+
         # LED state is now driven by `led_state_updater()` (telemetry-only thread).
     except Exception as loop_error:
         # One bad frame or a transient MAVLink error must not end the program mid-landing:
