@@ -186,16 +186,16 @@ const model_panel = (() => {
         const angle = yaw ? 30 : 15
         const limit = { yaxis: { title: { text: "Angle (deg)" }, range: [-0.3 * angle, 1.7 * angle] } }
         Plotly.react("model_command", [
-            line("Wanted", list[0].command.wanted, 7, 2, "dash"), ...list.map(s => line(s.title, s.command.angle, COLORS[s.key], 3, s.key === "own" ? "dot" : undefined))
+            line("Wanted", list[0].command.wanted, 7, 1.2, "dash"), ...list.map(s => line(s.title, s.command.angle, COLORS[s.key], 1.5, s.key === "own" ? "dot" : undefined))
         ], chart("Angle (deg)", limit), CONFIG)
         const top = Math.max(...list.filter(s => s.stable).map(s => s.gust.peak), 1) * 1.3
-        Plotly.react("model_gust", list.map(s => line(s.title, s.gust.angle, COLORS[s.key], 3, s.key === "own" ? "dot" : undefined)),
+        Plotly.react("model_gust", list.map(s => line(s.title, s.gust.angle, COLORS[s.key], 1.5, s.key === "own" ? "dot" : undefined)),
             chart("Angle (deg)", { yaxis: { title: { text: "Angle (deg)" }, range: [-top / 1.5, top] } }), CONFIG)
 
         const c = DroneModel.compare(state.batches, drone, 10)
         $("model_compare_box").hidden = c === null
         if (c) {
-            Plotly.react("model_compare", [line("Flown", c.real, 0, 4), line("Model", c.model, 1, 2)], chart("Turn rate (deg/s)"), CONFIG)
+            Plotly.react("model_compare", [line("Flown", c.real, 0, 1.2), line("Model", c.model, 1, 1.5)], chart("Turn rate (deg/s)"), CONFIG)
             $("model_compare_note").textContent = `The busiest 10 s of this log, from ${number(c.time, 0)} s. The model gets only the logged motor output. Slow wind and trim are left out of both lines.`
         }
     }

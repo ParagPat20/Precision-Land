@@ -255,8 +255,10 @@
             const n = Math.round(seconds * b.rate)
             if (!(b.rate >= 40) || b.act.length < 2 * n) { continue }
             for (let from = Math.round(n / 2); from + n < b.act.length; from += n >> 2) {
-                let energy = 0
-                for (let i = from; i < from + n; i++) { energy += b.tar[i] ** 2 }
+                // How much the target moves about, not how large it is: a steady target is not a busy stretch
+                let sum = 0, squares = 0
+                for (let i = from; i < from + n; i++) { sum += b.tar[i]; squares += b.tar[i] ** 2 }
+                const energy = (squares - sum * sum / n) / n
                 if (best === null || energy > best.energy) { best = { energy, b, from, n } }
             }
         }

@@ -56,6 +56,11 @@
 
     function dress(data, layout) {
         for (const trace of data || []) {
+            // Thin lines, so dense logs stay readable. Plotly's own default is 2, the tools use 4 to highlight.
+            // Results are below 2, so dressing the same trace again changes nothing.
+            if ([undefined, "scatter", "scattergl"].includes(trace.type) && (trace.line?.width ?? 2) >= 2) {
+                trace.line = Object.assign(trace.line || {}, { width: trace.line?.width > 2 ? 1.75 : 1.2 })
+            }
             for (const part of [trace.line, trace.marker]) {
                 if (typeof part?.color === "string") {
                     part.color = recolour(part.color)
