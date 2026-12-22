@@ -13,8 +13,8 @@ function setStatus(message, isError = false) {
     const statusEl = document.getElementById("status");
     if (statusText) statusText.textContent = message;
     if (statusEl) {
-        statusEl.style.borderColor = isError ? "#f87171" : "#d0d7de";
-        statusEl.style.backgroundColor = isError ? "#fef2f2" : "#ffffff";
+        statusEl.style.borderColor = isError ? "var(--bad)" : "var(--line)";
+        statusEl.style.backgroundColor = isError ? "var(--bad-tint)" : "var(--surface)";
     }
 }
 
@@ -279,13 +279,13 @@ function buildTable() {
                 title: "Default",
                 field: "default",
                 width: 140,
-                formatter: (cell) => `<span style="color:var(--text-muted);">${formatDisplayValue(cell.getValue())}</span>`
+                formatter: (cell) => `<span style="color:var(--muted);">${formatDisplayValue(cell.getValue())}</span>`
             },
             {
                 title: "Unit",
                 field: "unit",
                 width: 90,
-                formatter: (cell) => `<span style="color:var(--text-muted);">${cell.getValue() || "-"}</span>`
+                formatter: (cell) => `<span style="color:var(--muted);">${cell.getValue() || "-"}</span>`
             },
             {
                 title: "Type",
@@ -300,7 +300,7 @@ function buildTable() {
                     const row = cell.getRow().getData();
                     let text = cell.getValue();
                     if (row.env_var) {
-                        text += ` <span style="font-size:11px; color:#64748b; font-family:monospace;">(ENV: ${row.env_var})</span>`;
+                        text += ` <span style="font-size:11px; color:var(--muted); font-family:monospace;">(ENV: ${row.env_var})</span>`;
                     }
                     return text;
                 }
@@ -452,7 +452,7 @@ function confirmResetDefaults() {
 
     title.textContent = "Reset Codebase Parameters to Factory Defaults";
     msg.textContent = "Warning: This will clear all overrides in config/codebase_params.json and revert all parameters back to default code values.";
-    content.innerHTML = `<p style="color:#b91c1c; font-weight:600;">Are you sure you want to reset all parameters to default?</p>`;
+    content.innerHTML = `<p style="color:var(--bad); font-weight:600;">Are you sure you want to reset all parameters to default?</p>`;
 
     confirmBtn.className = "danger";
     confirmBtn.textContent = "Reset All to Defaults";
@@ -521,9 +521,9 @@ function confirmRestartServices() {
     const content = document.getElementById("dialog_content");
     const confirmBtn = document.getElementById("dialog_confirm_btn");
 
-    title.textContent = "⚡ Full System / Service Restart";
+    title.textContent = "Full System / Service Restart";
     msg.textContent = "This will restart all companion services (Precision-Land, WebTools, RTSP Streamer, and Servo Controller).";
-    content.innerHTML = `<div style="background:#fee2e2; border:1px solid #f87171; padding:12px; border-radius:6px; color:#991b1b; font-size:13px;">
+    content.innerHTML = `<div style="background:var(--bad-tint); border:1px solid var(--bad); padding:12px; border-radius:6px; color:var(--text); font-size:13px;">
         <strong>Warning:</strong> The web connection will momentarily disconnect while processes reload (~3-5 seconds).
     </div>`;
 
@@ -562,9 +562,9 @@ function confirmGitPull() {
     const content = document.getElementById("dialog_content");
     const confirmBtn = document.getElementById("dialog_confirm_btn");
 
-    title.textContent = "☁ Pull Latest Git Updates";
+    title.textContent = "Pull Latest Git Updates";
     msg.textContent = "Run 'git pull' on the companion computer repository to fetch and merge latest commits from remote:";
-    content.innerHTML = `<p style="color:var(--text-muted); font-size:13px;">This will pull newest code updates onto the drone. Uncommitted parameter overrides in config/codebase_params.json are preserved.</p>`;
+    content.innerHTML = `<p style="color:var(--muted); font-size:13px;">This will pull newest code updates onto the drone. Uncommitted parameter overrides in config/codebase_params.json are preserved.</p>`;
 
     confirmBtn.className = "primary";
     confirmBtn.textContent = "Pull Updates (git pull)";

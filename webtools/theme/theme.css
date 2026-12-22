@@ -1,0 +1,266 @@
+/* Shared look of the drone's WebTools pages. Colours come from the airframe:
+   charcoal shell, teal inlay line, ivory fairings, XT30 amber.
+   Themes: light, dark, sunlight (maximum contrast for outdoor use). See theme.js. */
+
+:root {
+  color-scheme: light;
+  --page: #e8ecea;
+  --surface: #ffffff;
+  --sunken: #f2f5f3;
+  --line: #c6ceca;
+  --text: #262423;
+  --muted: #5a625e;
+  --accent: #0b7363;
+  --accent-hover: #095e51;
+  --on-accent: #ffffff;
+  --tint: #d9efe9;
+  --good: #1d7a41;
+  --warn: #96570a;
+  --warn-tint: #fdf0d8;
+  --bad: #b3261e;
+  --bad-tint: #fbe6e3;
+  --border: 1px;
+  --size: 15px;
+
+  /* The shell keeps its colour in every theme, like the drone does. */
+  --shell: #33312e;
+  --shell-edge: #24221f;
+  --inlay: #3dbfa6;
+  --fairing: #dedbcf;
+
+  --display: Bahnschrift, "DIN Alternate", "Roboto Condensed", "Segoe UI", system-ui, sans-serif;
+  --body: "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #262422;
+  --surface: #33312e;
+  --sunken: #2c2a28;
+  --line: #524f4a;
+  --text: #ebe9e2;
+  --muted: #b1aea4;
+  --accent: #4cc9b0;
+  --accent-hover: #74d9c4;
+  --on-accent: #14201d;
+  --tint: #28443e;
+  --good: #7ccf96;
+  --warn: #f0b95b;
+  --warn-tint: #493a20;
+  --bad: #ff9d92;
+  --bad-tint: #4d2d29;
+  --shell: #3a3834;
+  --shell-edge: #45423d;
+}
+
+:root[data-theme="sunlight"] {
+  --page: #ffffff;
+  --surface: #ffffff;
+  --sunken: #ffffff;
+  --line: #000000;
+  --text: #000000;
+  --muted: #1f1f1f;
+  --accent: #004d41;
+  --accent-hover: #002f28;
+  --tint: #bff2e6;
+  --good: #00501d;
+  --warn: #5c3200;
+  --warn-tint: #ffe3a6;
+  --bad: #8f0000;
+  --bad-tint: #ffd6d1;
+  --border: 2px;
+  --size: 17px;
+  --shell: #000000;
+  --shell-edge: #000000;
+  --inlay: #5cf2d3;
+  --fairing: #ffffff;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+.theme-switching * { transition: none !important; }
+
+html { font-size: var(--size); }
+
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--text);
+  font-family: var(--body);
+  font-size: 1rem;
+  line-height: 1.5;
+}
+
+.page {
+  max-width: 1480px;
+  margin: 0 auto;
+  padding: 24px clamp(16px, 3vw, 40px) 64px;
+}
+
+h1, h2, h3 { font-family: var(--display); font-weight: 600; line-height: 1.15; text-wrap: balance; }
+h1 { margin: 0; font-size: 2rem; }
+h2 { margin: 0 0 12px; font-size: 1.35rem; }
+h3 { margin: 0 0 10px; font-size: 1.1rem; }
+p { max-width: 75ch; }
+a { color: var(--accent); }
+code { background: var(--sunken); padding: 1px 4px; border-radius: 3px; }
+
+.page-head { margin-bottom: 18px; }
+.page-head p { margin: 6px 0 0; color: var(--muted); }
+
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+/* ---------- Top menu (built by theme.js) ---------- */
+
+site-nav { display: block; position: sticky; top: 0; z-index: 1000; }
+.nav {
+  display: flex;
+  align-items: stretch;
+  background: var(--shell);
+  color: var(--fairing);
+  border-bottom: 2px solid var(--inlay);
+  padding: 0 clamp(8px, 2vw, 28px);
+}
+.nav a, .nav button { color: inherit; font: 600 0.95rem/1 var(--display); }
+.nav a { display: flex; align-items: center; text-decoration: none; white-space: nowrap; }
+.nav :focus-visible { outline-color: var(--inlay); outline-offset: -4px; }
+.nav-home { gap: 8px; padding: 0 16px 0 8px; font-size: 1.15rem !important; }
+.nav-home svg { width: 20px; height: 20px; color: var(--inlay); }
+.nav-links { display: flex; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.nav-links::-webkit-scrollbar { display: none; }
+.nav-links a { min-height: 48px; padding: 0 clamp(9px, 1vw, 16px); }
+.nav-links a[aria-current] { background: var(--inlay); color: #14201d; }
+.nav-themes { display: flex; align-items: center; gap: 2px; padding-left: 10px; }
+.nav-themes button {
+  display: grid; place-items: center; width: 36px; height: 36px; padding: 0;
+  border: 0; border-radius: 4px; background: none; cursor: pointer;
+}
+.nav-themes button[aria-pressed="true"] { background: var(--fairing); color: #262423; }
+.nav-themes svg { width: 18px; height: 18px; }
+@media (hover: hover) and (pointer: fine) {
+  .nav-links a:not([aria-current]):hover, .nav-themes button[aria-pressed="false"]:hover { background: rgb(255 255 255 / 0.12); }
+}
+@media (max-width: 720px) {
+  .nav { flex-wrap: wrap; }
+  .nav-home { min-height: 44px; flex: 1; }
+  .nav-links { order: 3; flex-basis: 100%; }
+  .nav-links a { min-height: 44px; }
+}
+
+/* ---------- Buttons and fields ---------- */
+
+:is(.page, .page-buttons, dialog) button, .button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 14px;
+  border: var(--border) solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text);
+  font: 600 0.93rem/1.2 var(--body);
+  text-decoration: none;
+  cursor: pointer;
+  transition: transform 140ms var(--ease-out), background-color 140ms ease, border-color 140ms ease;
+}
+:is(.page, .page-buttons, dialog) button:active:not(:disabled), .button:active { transform: scale(0.97); }
+:is(.page, .page-buttons, dialog) button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+:is(.page, .page-buttons) button:is(.primary, .btn-primary), .button.primary, dialog button.primary {
+  background: var(--accent); border-color: var(--accent); color: var(--on-accent);
+}
+:is(.page, .page-buttons) button:is(.success, .btn-success) { border-color: var(--accent); color: var(--accent); }
+:is(.page, .page-buttons) button:is(.danger, .btn-danger) { border-color: var(--bad); color: var(--bad); }
+:is(.page, .page-buttons) button.btn-warning { border-color: var(--warn); color: var(--warn); }
+dialog button.danger { background: var(--bad); border-color: var(--bad); color: var(--surface); }
+:is(.page, .page-buttons) button.btn-sm { min-height: 30px; padding: 3px 9px; font-size: 0.85rem; }
+
+@media (hover: hover) and (pointer: fine) {
+  :is(.page, .page-buttons) button:hover:not(:disabled), .button:hover, dialog button:hover { background: var(--sunken); border-color: var(--muted); }
+  :is(.page, .page-buttons) button:is(.primary, .btn-primary):hover:not(:disabled), .button.primary:hover, dialog button.primary:hover {
+    background: var(--accent-hover); border-color: var(--accent-hover);
+  }
+  :is(.page, .page-buttons) button:is(.success, .btn-success):hover:not(:disabled) { background: var(--tint); border-color: var(--accent); }
+  :is(.page, .page-buttons) button:is(.danger, .btn-danger):hover:not(:disabled) { background: var(--bad-tint); border-color: var(--bad); }
+  :is(.page, .page-buttons) button.btn-warning:hover:not(:disabled) { background: var(--warn-tint); border-color: var(--warn); }
+  dialog button.danger:hover { background: var(--bad); filter: brightness(0.92); }
+}
+
+input:is([type="search"], [type="text"], [type="number"]), select {
+  min-height: 36px;
+  padding: 6px 10px;
+  border: var(--border) solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.93rem;
+}
+input::placeholder { color: var(--muted); opacity: 1; }
+input[type="search"] { flex: 1 1 280px; max-width: 460px; min-width: 0; }
+input:is([type="checkbox"], [type="range"]), progress { accent-color: var(--accent); }
+
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 0; }
+.muted { color: var(--muted); }
+
+#status {
+  margin: 12px 0;
+  padding: 10px 14px;
+  border: var(--border) solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+}
+#status.warn { background: var(--warn-tint); border-color: var(--warn); }
+#status.error { background: var(--bad-tint); border-color: var(--bad); }
+
+/* ---------- Tables ---------- */
+
+.scroll { overflow-x: auto; }
+table.data { width: 100%; border-collapse: collapse; background: var(--surface); border: var(--border) solid var(--line); }
+table.data :is(th, td) { padding: 9px 12px; border-bottom: 1px solid var(--line); text-align: left; }
+table.data th { background: var(--sunken); }
+table.data tr:last-child td { border-bottom: 0; }
+
+.tabulator { background: var(--surface); border: var(--border) solid var(--line); border-radius: 4px; font-size: 0.93rem; }
+.tabulator .tabulator-header { background: var(--sunken); color: var(--text); border-bottom: 2px solid var(--line); }
+.tabulator .tabulator-header .tabulator-col { background: var(--sunken); border-right-color: var(--line); }
+.tabulator .tabulator-header .tabulator-col.tabulator-sortable.tabulator-col-sorter-element:hover { background: var(--tint); }
+.tabulator .tabulator-tableholder { background: var(--surface); }
+.tabulator .tabulator-tableholder .tabulator-table { background: var(--surface); color: var(--text); }
+.tabulator .tabulator-tableholder .tabulator-placeholder .tabulator-placeholder-contents { color: var(--muted); }
+.tabulator-row, .tabulator-row.tabulator-row-even { background: var(--surface); color: var(--text); border-bottom: 1px solid var(--line); }
+.tabulator-row .tabulator-cell { border-right-color: var(--line); }
+.tabulator-row .tabulator-cell.tabulator-editing { border-color: var(--accent); }
+.tabulator-row .tabulator-cell.tabulator-editing :is(input, select) { color: var(--text); background: var(--surface); }
+.tabulator .tabulator-footer { background: var(--sunken); color: var(--text); border-top-color: var(--line); }
+@media (hover: hover) and (pointer: fine) {
+  .tabulator-row.tabulator-selectable:hover { background: var(--sunken); }
+}
+
+/* Overlay from Libraries/LoadingOverlay.js, which sets its colours inline. */
+#loading { background-color: rgb(20 18 16 / 0.35) !important; }
+#loading > div { background-color: var(--surface) !important; border-color: var(--line) !important; color: var(--text) !important; }
+
+/* ---------- Dialogs ---------- */
+
+dialog {
+  width: min(880px, 94vw);
+  padding: 0;
+  border: var(--border) solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 24px 60px rgb(0 0 0 / 0.35);
+  transition: opacity 180ms var(--ease-out), transform 180ms var(--ease-out);
+}
+@starting-style { dialog[open] { opacity: 0; transform: scale(0.97); } }
+dialog::backdrop { background: rgb(20 18 16 / 0.6); }
+.dialog-body { padding: 22px; max-height: 70vh; overflow-y: auto; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 22px; border-top: 1px solid var(--line); background: var(--sunken); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition-property: opacity, color, background-color, border-color !important; }
+}

@@ -2,169 +2,281 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<title>ArduPilot Web Tools</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Victoris WebTools</title>
 <link rel="icon" href="images/AP_favicon.png">
+<link rel="stylesheet" href="theme/theme.css">
+<script src="theme/theme.js"></script>
+<style>
+  /* The drone panel: a piece of the airframe's shell, chamfered corners and teal inlay. */
+  .drone {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(260px, 420px);
+    align-items: center;
+    gap: 24px;
+    padding: 40px clamp(24px, 5vw, 72px);
+    background: var(--shell);
+    color: var(--fairing);
+    clip-path: polygon(0 0, calc(100% - 56px) 0, 100% 56px, 100% 100%, 56px 100%, 0 calc(100% - 56px));
+  }
+  .drone h1 { font-size: clamp(2.2rem, 5.2vw, 4rem); font-stretch: 87.500%; line-height: 1.02; }
+  .drone p { margin: 14px 0 0; font-size: 1.1rem; }
+  .readings { display: flex; flex-wrap: wrap; gap: 8px 36px; margin: 28px 0 0; }
+  .readings div { display: flex; flex-direction: column-reverse; }
+  .readings dt { font-size: 0.93rem; opacity: 0.85; }
+  .readings dd { margin: 0; font: 600 1.7rem/1.1 var(--display); font-variant-numeric: tabular-nums; }
+  .drone svg { width: 100%; max-height: 300px; }
+  .airframe { fill: none; stroke: var(--fairing); stroke-width: 2; }
+  .airframe .body { fill: var(--shell-edge); }
+  .airframe .disc { stroke-opacity: 0.35; }
+  .airframe .blade { stroke-width: 4; stroke-linecap: round; transform-box: fill-box; transform-origin: center; }
+  .airframe .inlay { stroke: var(--inlay); stroke-width: 4; stroke-dasharray: 1; animation: inlay 1100ms cubic-bezier(0.77, 0, 0.175, 1) both; }
+  @keyframes inlay { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+  .drone[data-state="armed"] { --inlay: #ffb52e; }
+  .drone[data-state="armed"] .blade { animation: spin 500ms linear infinite; }
+  .drone[data-state="offline"] .airframe { opacity: 0.45; }
+  @keyframes spin { to { transform: rotate(180deg); } }
+
+  .columns { display: grid; grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); gap: 40px; margin-top: 40px; align-items: start; }
+  h2 { font-size: 1.6rem; }
+
+  .tools { margin: 0; padding: 0; list-style: none; border-top: 2px solid var(--text); }
+  .tools a {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 4px 18px;
+    padding: 16px 12px;
+    border-bottom: var(--border) solid var(--line);
+    color: var(--text);
+    text-decoration: none;
+  }
+  .tools svg { width: 36px; height: 36px; color: var(--accent); }
+  .tools strong { display: block; font: 600 1.25rem/1.25 var(--display); }
+  .tools span { color: var(--muted); }
+  .tools .fact { color: var(--text); text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+  .latest { padding: 22px; background: var(--surface); border: var(--border) solid var(--line); border-top: 4px solid var(--accent); }
+  .latest p { margin: 0 0 14px; }
+  .latest .when { font: 600 1.35rem/1.2 var(--display); margin-bottom: 4px; }
+  .latest .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+  .more { margin-top: 48px; }
+  .more > p { margin: -6px 0 16px; color: var(--muted); }
+  .links { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 0 40px; margin: 0; padding: 0; list-style: none; }
+  .links a { display: grid; grid-template-columns: 72px 1fr; gap: 16px; align-items: center; height: 100%; padding: 14px 12px; border-top: var(--border) solid var(--line); color: var(--text); text-decoration: none; }
+  /* The icons are drawn for white paper, so they keep it in every theme. */
+  .links img { width: 72px; height: 48px; object-fit: contain; background: #fff; border-radius: 4px; padding: 3px; }
+  .links strong { display: block; font: 600 1.1rem/1.3 var(--display); }
+  .links span { color: var(--muted); font-size: 0.95rem; }
+  footer { margin-top: 48px; color: var(--muted); }
+
+  @media (hover: hover) and (pointer: fine) {
+    .tools a:hover, .links a:hover { background: var(--tint); }
+    .tools a:hover strong, .links a:hover strong { text-decoration: underline; text-underline-offset: 3px; }
+  }
+  @media (max-width: 960px) {
+    .columns { grid-template-columns: minmax(0, 1fr); }
+    .latest { order: -1; }
+  }
+  @media (max-width: 720px) {
+    .drone { grid-template-columns: minmax(0, 1fr); padding: 28px 24px 32px; clip-path: polygon(0 0, calc(100% - 32px) 0, 100% 32px, 100% 100%, 32px 100%, 0 calc(100% - 32px)); }
+    .drone svg { display: none; }
+    .tools a { grid-template-columns: 36px minmax(0, 1fr); }
+    .tools .fact { grid-column: 2; text-align: left; }
+  }
+</style>
 </head>
-<table style="width:1200px"><tr><td>
-  <a href="https://ardupilot.org"><img src="images/ArduPilot.png"></a>
-</td><td>
-  <a href="https://github.com/ArduPilot/WebTools"><img src="images/github-mark.png" style="width:60px"></a>
-  <br>
-  <a href="https://github.com/ArduPilot/WebTools"><img src="images/GitHub_Logo.png" style="width:60px"></a>
-</td></tr></table>
+<body>
+<site-nav></site-nav>
+<main class="page">
 
-<h1 style="text-align:center; width:1200px"><a href="" style="color: #000000; text-decoration:none;">ArduPilot Web Tools</a></h1>
+  <section class="drone" id="drone" data-state="loading">
+    <div>
+      <h1 id="state" role="status">Connecting to Victoris</h1>
+      <p id="state_note">Reading the drone's state.</p>
+      <dl class="readings" id="readings" hidden>
+        <div><dt>Battery</dt><dd id="voltage"></dd></div>
+        <div><dt>Current</dt><dd id="current"></dd></div>
+        <div><dt>Battery temperature</dt><dd id="temperature"></dd></div>
+      </dl>
+    </div>
+    <svg viewBox="0 0 420 300" aria-hidden="true">
+      <defs>
+        <g id="motor"><circle class="disc" r="46"/><circle r="9"/></g>
+      </defs>
+      <g class="airframe">
+        <path stroke-width="7" stroke-opacity="0.55" d="M185 105 120 55M235 105 300 55M175 150H60M245 150H360M185 195 120 245M235 195 300 245"/>
+        <g id="motors"></g>
+        <path class="body" d="M192 62h36l18 18v45l12 12v26l-12 12v45l-18 18h-36l-18-18v-45l-12-12v-26l12-12V80Z"/>
+        <path class="inlay" pathLength="1" d="M200 78h-10l-6 8v44l8 9v22l-8 9v44l8 9h14"/>
+        <path class="inlay" pathLength="1" d="M220 78h10l6 8v44l-8 9v22l8 9v44l-8 9h-14"/>
+        <path stroke="var(--inlay)" stroke-width="3" d="m210 92 9 18-9-5-9 5Z"/>
+      </g>
+    </svg>
+  </section>
 
-<div style="max-width:1200px;">
+  <div class="columns">
+    <section>
+      <h2>Work on the drone</h2>
+      <ul class="tools">
+        <li><a href="CodebaseParams/index.html">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.700" stroke-linecap="round"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.500"/><circle cx="8" cy="17" r="2.500"/></svg>
+          <div><strong>Codebase Params</strong><span>Precision landing, video, servo and system settings. Also updates and restarts the drone's software.</span></div>
+          <span class="fact" id="fact_codebase"></span></a></li>
+        <li><a href="ParamViewer/index.html">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.700" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="1"/><path d="M9.500 6V3M14.500 6V3M9.500 21v-3M14.500 21v-3M6 9.500H3M6 14.500H3M21 9.500h-3M21 14.500h-3" stroke-linecap="round"/></svg>
+          <div><strong>CUAV (ArduPilot) Params</strong><span>View, compare and change the flight controller's parameters.</span></div>
+          <span class="fact"></span></a></li>
+        <li><a href="ServoConfig/index.html">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.700" stroke-linejoin="round" stroke-linecap="round"><path d="M4 10h16v9H4zM2 13h2M20 13h2"/><circle cx="9" cy="10" r="3"/><path d="m9 10 9-6"/></svg>
+          <div><strong>Servo Config &amp; Test</strong><span>Move, calibrate and test the lid lifters and locking latches.</span></div>
+          <span class="fact"></span></a></li>
+        <li><a href="FlightVideos/index.html">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.700" stroke-linejoin="round"><path d="M3 6h12v12H3zM15 10.500l6-3v9l-6-3"/></svg>
+          <div><strong>Flight Videos</strong><span>Play and download what the camera records while armed.</span></div>
+          <span class="fact" id="fact_videos"></span></a></li>
+        <li><a href="LogFinder/index.html">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.700" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h9l5 5v5M5 3v18h6M8 9h5M8 13h3"/><circle cx="16" cy="17" r="3"/><path d="m18.200 19.200 2.300 2.300"/></svg>
+          <div><strong>Log Finder</strong><span>Download flight logs and open them in the review tools below.</span></div>
+          <span class="fact" id="fact_logs"></span></a></li>
+      </ul>
+    </section>
 
-A number of web-based tools for ArduPilot log and parameter review. These tools operate on the client side, no data is uploaded to any server at any time. <br>
-Many of the tools have a "Open In" button, this allows a log that has been opened in one tool to be transferred to another, the selected tool will be opened in a new tab and the log loaded.
+    <aside class="latest">
+      <h2>Latest flight video</h2>
+      <div id="latest"><p class="muted">Loading.</p></div>
+    </aside>
+  </div>
 
-</div>
+  <section class="more">
+    <h2>Review a flight log</h2>
+    <p>These run in your browser. Logs you open are not uploaded.</p>
+    <ul class="links">
+      <li><a href="FilterReview/index.html"><img src="images/FilterReview_Icon.png" alt="" loading="lazy"><div><strong>Filter Review</strong><span>See gyro noise and test filter settings against it.</span></div></a></li>
+      <li><a href="PIDReview/index.html"><img src="images/PIDReview_Icon.png" alt="" loading="lazy"><div><strong>PID Review</strong><span>Check the PID tune and its estimated step response.</span></div></a></li>
+      <li><a href="MAGFit/index.html"><img src="images/MAGFit_Icon.png" alt="" loading="lazy"><div><strong>MAGFit</strong><span>Calibrate the compass from a flight.</span></div></a></li>
+      <li><a href="HardwareReport/index.html"><img src="images/HardwareReport_Icon.png" alt="" loading="lazy"><div><strong>Hardware Report</strong><span>List connected hardware, sensor health and firmware.</span></div></a></li>
+      <li><a href="https://plot.ardupilot.org/#/"><img src="images/UAVLogViewer_Icon.gif" alt="" loading="lazy"><div><strong>UAV Log Viewer</strong><span>Replay the flight in 3D. Needs internet.</span></div></a></li>
+    </ul>
+  </section>
 
-<table>
+  <section class="more">
+    <h2>Set up and experiment</h2>
+    <ul class="links">
+      <li><a href="FilterTool/index.html"><img src="images/FilterTool_Icon.png" alt="" loading="lazy"><div><strong>Filter Tool</strong><span>Plot the effect and delay of low-pass and notch filters.</span></div></a></li>
+      <li><a href="DFULoader/index.html"><img src="images/DFULoader_Icon.png" alt="" loading="lazy"><div><strong>DFU Loader</strong><span>Load an ArduPilot bootloader over USB.</span></div></a></li>
+      <li><a href="Dev/index.html"><img src="images/under-construction-sign-icon.png" alt="" loading="lazy"><div><strong>Work in progress tools</strong><span>Unfinished tools. Expect rough edges.</span></div></a></li>
+    </ul>
+  </section>
 
-  <tr>
-    <td>
-      <a href="./CodebaseParams" style="margin: 20px; display: inline-block;"><img src="images/TelemetryDashboard_Icon.png" style="width:200px"></a>
-    </td>
-    <td style="text-align:left; vertical-align:top; max-width:960px;">
-      <h2>Codebase Parameter Manager</h2>
-      Configure and live-edit all parameters of the companion computer codebase including Precision-Landing, Video Streaming & Recording, ST/SC Servo Controllers, MAVLink Telemetry, and System Services. Features search, category filters, defaults, and live environment synchronization.
-    </td>
-  </tr>
+  <footer>Based on <a href="https://github.com/ArduPilot/WebTools">ArduPilot WebTools</a>.</footer>
+</main>
 
-  <tr>
-    <td>
-      <a href="./ServoConfig" style="margin: 20px; display: inline-block;"><img src="images/HardwareReport_Icon.png" style="width:200px"></a>
-    </td>
-    <td style="text-align:left; vertical-align:top; max-width:960px;">
-      <h2>Servo Controller & Mechanism Test Tool</h2>
-      Live calibration, testing, and teach-in tool for ST3215 Dual Lid Lifters (ID 1 & 2) and SC09 Locking Latches (ID 3 & 4). Features Drone Autonomy Mode pausing so you can test Lock/Unlock sequences, jog individual servos, and capture physical encoder positions directly without stopping companion services.
-    </td>
-  </tr>
+<script>
+const $ = id => document.getElementById(id)
 
-  <tr>
-    <td>
-      <a href="./ParamViewer" style="margin: 20px; display: inline-block;"><img src="images/HardwareReport_Icon.png" style="width:200px"></a>
-    </td>
-    <td style="text-align:left; vertical-align:top; max-width:960px;">
-      <h2>CUAV (ArduPilot) Parameter Viewer</h2>
-      View, compare, and edit live ArduPilot flight controller parameters directly over MAVLink.
-    </td>
-  </tr>
+$("motors").innerHTML = [[120, 55], [300, 55], [60, 150], [360, 150], [120, 245], [300, 245]].map(([x, y], i) =>
+    `<g transform="translate(${x} ${y})"><use href="#motor"/><g transform="rotate(${i * 50})"><path class="blade" d="M-42 0H42"/></g></g>`).join("")
 
-  <tr>
-    <td>
-      <a href="./FlightVideos" style="margin: 20px; display: inline-block;"><img src="images/UAVLogViewer_Icon.gif" style="width:200px"></a>
-    </td>
-    <td style="text-align:left; vertical-align:top; max-width:960px;">
-      <h2>Flight Videos</h2>
-      Play and download the videos the drone records while armed. Downloads are only available while disarmed.
-    </td>
-  </tr>
+async function getJson(path) {
+    const response = await fetch(path, { signal: AbortSignal.timeout(8000) })
+    if (!response.ok) throw new Error("HTTP " + response.status)
+    return response.json()
+}
 
-  <tr>
-    <td>
-      <a href="./LogFinder" style="margin: 20px; display: inline-block;"><img src="images/LogFinder_Icon.png" style="width:200px"></a>
-    </td>
-    <td style="text-align:left; vertical-align:top; max-width:960px;">
-      <h2>Log Finder</h2>
-      A tool load and sort directories of logs. Note that directory read is not supported by all browsers. Logs are sorted by the unique hardware ID of the flight controller. Parameter changes are tracked between logs.
-      Open in links allow files to be easily opened in any of the other tools.
-    </td>
-  </tr>
+function formatSize(bytes) {
+    return bytes >= 1e9 ? (bytes / 1e9).toFixed(1) + " GB" : Math.max(0.1, bytes / 1e6).toFixed(1) + " MB"
+}
 
-  <tr>
-    <td>
-      <a href="https://plot.ardupilot.org/#/" style="margin: 20px; display: inline-block;"><img src="images/UAVLogViewer_Icon.gif" style="width:200px"></a>
-    </td>
-    <td style="text-align:left; vertical-align:top; max-width:960px;">
-      <h2>UAV Log viewer</h2>
-      General purpose ArduPilot log review with 3D flight visualization.
-    </td>
-  </tr>
+function setState(state, title, note) {
+    $("drone").dataset.state = state
+    if ($("state").textContent !== title) $("state").textContent = title
+    $("state_note").textContent = note
+}
 
-  <tr>
-    <td>
-      <a href="./HardwareReport" style="margin: 20px; display: inline-block;"><img src="images/HardwareReport_Icon.png" style="width:200px"></a>
-    </td>
-    <td style="text-align:left; vertical-align:top; max-width:960px;">
-      <h2>Hardware Report</h2>
-      Provides a overview of connected hardware from a parameter file or log. If a log is used more information can be provided, such as sensor health status and exact firmware version. A range of options are available to extract parameters from logs, all, only changed or minimal removing calibration parameters.
-      Includes visualization for sensor position offsets.
-    </td>
-  </tr>
+let armed = null
+async function updateStatus() {
+    try {
+        const status = await getJson("/api/status")
+        const reading = (value, digits, unit) => typeof value === "number" ? value.toFixed(digits) + " " + unit : "No data"
+        const battery = status.battery || {}
+        $("voltage").textContent = reading(battery.voltage_v, 1, "V")
+        $("current").textContent = reading(battery.current_a, 1, "A")
+        $("temperature").textContent = reading(battery.temperature_c, 0, "°C")
+        $("readings").hidden = !battery.ok
+        if (status.armed) {
+            setState("armed", "Victoris is armed", "Servo moves, flight controller changes and downloads are locked until it is disarmed.")
+        } else if (!battery.ok) {
+            setState("disarmed", "Victoris is disarmed", "No recent battery data from the flight controller. Check that it is powered.")
+        } else {
+            setState("disarmed", "Victoris is disarmed", "Everything below is available.")
+        }
+        if (armed !== status.armed) {
+            armed = status.armed
+            updateVideos()
+        }
+    } catch {
+        armed = null
+        $("readings").hidden = true
+        setState("offline", "Can't reach Victoris", "Check that the drone is on and connected. This page keeps trying.")
+    }
+}
 
-  <tr>
-    <td>
-      <a href="./MAGFit" style="margin: 20px; display: inline-block;"><img src="images/MAGFit_Icon.png" style="width:200px"></a>
-    </td>
-    <td style="text-align:left; vertical-align:top; max-width:960px;">
-      <h2>MAGFit</h2>
-      Calibrate compass from flight log. This tool fits the logged magnetometer data to the world magnetic model providing offsets, iron correction, scale, motor compensation and checking orientation.
-    </td>
-  </tr>
+async function updateVideos() {
+    try {
+        const { videos } = await getJson("/api/videos")
+        const total = videos.reduce((sum, video) => sum + video.size, 0)
+        $("fact_videos").textContent = videos.length ? `${videos.length} videos, ${formatSize(total)}` : "No videos yet"
+        const latest = videos.find(video => !video.recording)
+        const box = $("latest")
+        box.replaceChildren()
+        const line = (text, className) => {
+            const p = document.createElement("p")
+            p.textContent = text
+            p.className = className
+            box.append(p)
+        }
+        if (!latest) {
+            line("The drone records a video each time it is armed. The newest one shows up here.", "muted")
+            return
+        }
+        const started = new Date(latest.started)
+        line(started.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" }) + ", " +
+             started.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }), "when")
+        line(`${latest.name}, ${formatSize(latest.size)}`, "muted")
+        const actions = document.createElement("div")
+        actions.className = "actions"
+        const link = (text, href, className) => {
+            const a = document.createElement("a")
+            a.className = className
+            a.textContent = text
+            a.href = href
+            actions.append(a)
+            return a
+        }
+        if (!armed) link("Download", latest.url, "button primary").download = latest.name
+        link("All flight videos", "FlightVideos/index.html", "button")
+        box.append(actions)
+    } catch {
+        $("latest").innerHTML = '<p class="muted">Could not load the videos.</p>'
+    }
+}
 
-  <tr>
-    <td>
-      <a href="./FilterReview" style="margin: 20px; display: inline-block;"><img src="images/FilterReview_Icon.png" style="width:200px"></a>
-    </td>
-    <td style="text-align:left; vertical-align:top; max-width:960px;">
-      <h2>Filter Review</h2>
-      Gyro noise and filter configuration tool. Uses raw or batch IMU logs to show the vehicles noise profile. Filters can are applied logged pre-filter data to see the effect without the need to fly again.
-    </td>
-  </tr>
+function updateCounts() {
+    getJson("/api/codebase-params").then(data => { $("fact_codebase").textContent = data.params.length + " settings" }).catch(() => {})
+    getJson("/api/logs").then(data => { $("fact_logs").textContent = data.logs.length + " logs on the drone" }).catch(() => {})
+}
 
-  <tr>
-    <td>
-      <a href="./PIDReview" style="margin: 20px; display: inline-block;"><img src="images/PIDReview_Icon.png" style="width:200px"></a>
-    </td>
-    <td style="text-align:left; vertical-align:top; max-width:960px;">
-      <h2>PID Review</h2>
-      Review PID tune in the frequency domain. Step response estimate is generated. Results are split based on parameter changes.
-    </td>
-  </tr>
-
-
-  <tr>
-    <td>
-      <a href="./FilterTool" style="margin: 20px; display: inline-block;"><img src="images/FilterTool_Icon.png" style="width:200px"></a>
-    </td>
-    <td style="text-align:left; vertical-align:top; max-width:960px;">
-      <h2>Filter Tool</h2>
-      Bode plot tool to give insight into gyro low pass and notch filter setup. This tool visualizes the attenuation and phase lag of a filter setup loaded from a parameter file.
-      For filter setup the FilterReview tool it is recommended it provides the same bode plot feedback. This filter tool allows the attenuation and phase lag of each filter to be plotted individually, something which the filter reivew tool cannot do. 
-      This tool also provides a estimated response for the rate PID gains.
-    </td>
-  </tr>
-
-  <tr>
-    <td>
-      <a href="./DFULoader" style="margin: 20px; display: inline-block;"><img src="images/DFULoader_Icon.png" style="width:200px"></a>
-    </td>
-    <td style="text-align:left; vertical-align:top; max-width:960px;">
-      <h2>DFU Loader</h2>
-      The DFU loader allows you to load an ArduPilot bootloader via
-      DFU on USB
-    </td>
-  </tr>
-  
-  <tr>
-    <td>
-      <a href="./Dev" style="margin: 20px; display: inline-block;"><img src="images/under-construction-sign-icon.png" style="width:200px"></a>
-    </td>
-    <td style="text-align:left; vertical-align:top; max-width:960px;">
-      <h2>Work in progress tools</h2>
-      The tools that are a work in progress, they are likely to be a little rough.
-    </td>
-  </tr>
-
-</table>
-
-
-
-
-
+updateCounts()
+updateStatus()
+;(async () => {
+    while (true) {
+        await new Promise(resolve => setTimeout(resolve, 3000))
+        if (!document.hidden) await updateStatus()
+    }
+})()
+</script>
 </body>
 </html>

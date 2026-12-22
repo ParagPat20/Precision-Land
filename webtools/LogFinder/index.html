@@ -5,6 +5,7 @@
 <base href="/webtools/LogFinder/">
 <title>ArduPilot Log Finder</title>
 <link rel="icon" href="/webtools/images/AP_favicon.png">
+<script src="/webtools/theme/theme.js"></script>
 <script type="text/javascript" src="/webtools/LogFinder/LogFinder.js"></script>
 <script type="text/javascript" src="/webtools/Libraries/FileSaver.js"></script>
 <script type="text/javascript" src="/webtools/Libraries/LoadingOverlay.js"></script>
@@ -14,6 +15,7 @@
 
 <link href="/webtools/modules/tabulator/dist/css/tabulator.min.css" rel="stylesheet">
 <link href="/webtools/modules/build/tippyjs/dist/tippy.css" rel="stylesheet">
+<link rel="stylesheet" href="/webtools/theme/theme.css">
 <script src="/webtools/modules/build/luxon/build/global/luxon.min.js"></script>
 <script src="/webtools/modules/tabulator/dist/js/tabulator.min.js"></script>
 
@@ -23,98 +25,78 @@
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
 
-</head>
-<table style="width:1200px"><tr><td>
-  <a href="https://ardupilot.org"><img src="/webtools/images/ArduPilot.png"></a>
-</td><td>
-  <a href="https://github.com/ArduPilot/WebTools"><img src="/webtools/images/github-mark.png" style="width:60px"></a>
-  <br>
-  <a href="https://github.com/ArduPilot/WebTools"><img src="/webtools/images/GitHub_Logo.png" style="width:60px"></a>
-</td></tr></table>
-
 <style>
   div.plotly-notifier {
     visibility: hidden;
   }
+  .source { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+  .source input { flex: 1 1 320px; max-width: 900px; min-width: 0; }
+  #param_diff_ignore { margin: 0 0 16px; padding: 8px 14px 12px; border: var(--border) solid var(--line); border-radius: 4px; }
+  #TT { width: 1em; vertical-align: bottom; }
+  :root[data-theme="dark"] #TT { filter: invert(1); }
+  #load { width: 100%; height: 24px; }
+  #tables, #inventory { overflow-x: auto; }
+  #inventory { margin: 24px 0; }
+  #inventory tr.latest td { background: var(--tint); }
+  #inventory td { white-space: nowrap; }
+  #inventory td:nth-child(4) { white-space: normal; }
+  summary { cursor: pointer; }
+  .page input[type="button"] {
+    padding: 3px 9px; border: var(--border) solid var(--line); border-radius: 4px;
+    background: var(--surface); color: var(--text); font: 600 0.87rem/1.3 var(--body); cursor: pointer;
+  }
+  .page input[type="button"]:disabled { opacity: 0.5; cursor: not-allowed; }
 </style>
-
-<h1><a href="" style="color: #000000; text-decoration:none;">ArduPilot Log Finder</a></h1>
-
+</head>
 <body onload="initial_load(); reset();">
+<site-nav></site-nav>
+<main class="page">
 
-<table>
-  <tr>
-    <td>
-      <fieldset id="param_diff_ignore" style="width:1000px;">
-        <legend>Ignore parameter changes
-            <img id="TT" src="/webtools/images/question-circle.svg" style="width: 1em; vertical-align: bottom" 
-            data-tippy-content='Ignore parameter changes for the selected items when doing a parameter compare. These parameters are expected to change each boot'/>
-        </legend>
+<header class="page-head">
+  <h1>Log Finder</h1>
+  <p>Download logs from the flight controller, compare parameter changes between them, and open them in the review tools.</p>
+</header>
 
-      </fieldset>
-    </td>
-  </tr>
-</table>
+<fieldset id="param_diff_ignore">
+  <legend>Ignore parameter changes
+      <img id="TT" src="/webtools/images/question-circle.svg" alt="Help"
+      data-tippy-content='Ignore parameter changes for the selected items when doing a parameter compare. These parameters are expected to change each boot'/>
+  </legend>
 
-<P>
+</fieldset>
+
+<P class="toolbar">
 <button id="get_dir" type="button" onclick="loading_call(get_dir_then_load)">Search directory</button>
 <button id="reload" type="button" onclick="loading_call(reload_current_source)">Reload</button>
 <button id="open_param_viewer" type="button">Open Param Viewer</button>
-<button id="open_log_options" type="button" onclick="openLogOptionsModal()" style="font-weight:bold; background:#0284c7; color:white; border:none; border-radius:4px; padding:4px 10px; cursor:pointer;">Download Options ⚙️</button>
+<button id="open_log_options" type="button" onclick="openLogOptionsModal()">Download Options </button>
 </P>
-<P>
-<input id="server_url" type="text" style="width:900px" placeholder="Server log manifest URL, for example http://victoris.local:8765/api/logs">
+<P class="source">
+<input id="server_url" type="text" placeholder="Server log manifest URL, for example http://victoris.local:8765/api/logs">
 <button id="load_server" type="button" onclick="loading_call(load_from_server)">Load server logs</button>
 </P>
-<P>
-<input id="inventory_url" type="text" style="width:900px" placeholder="Flight controller log inventory URL, for example http://victoris.local:8765/api/fc-logs">
+<P class="source">
+<input id="inventory_url" type="text" placeholder="Flight controller log inventory URL, for example http://victoris.local:8765/api/fc-logs">
 <button id="load_inventory" type="button" onclick="loading_call(load_inventory_from_server)">Show FC logs</button>
 </P>
 <P>
-<progress id="load" style="width: 1200px; height: 30px;"></progress>
+<progress id="load"></progress>
 </P>
 
-<div id="log_download_status_banner" style="display:none;margin:8px 0;padding:10px 12px;background:#fff8e1;border:1px solid #e0c040;border-radius:4px;font-family:sans-serif;font-size:14px;max-width:1200px;"></div>
+<div id="log_download_status_banner" style="display:none;margin:8px 0;padding:10px 14px;background:var(--warn-tint);border:var(--border) solid var(--warn);border-radius:4px;"></div>
 
 <style>
-  /* Minimal "status pill" theme for live telemetry */
-  #battery_status_banner {
-    display: none;
-    margin: 8px 0;
-    padding: 10px 12px;
-    max-width: 1200px;
-    border-radius: 10px;
-    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
-    font-size: 14px;
-    line-height: 1.2;
-    border: 1px solid rgba(0,0,0,0.10);
-    background: rgba(255,255,255,0.75);
-    backdrop-filter: blur(6px);
-    -webkit-backdrop-filter: blur(6px);
-    color: #0f172a;
-    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
-  }
-  #battery_status_banner .muted { color: rgba(15,23,42,0.60); }
-  #battery_status_banner .dot {
-    display:inline-block;
-    width: 10px;
-    height: 10px;
-    border-radius: 999px;
-    margin-right: 8px;
-    vertical-align: -1px;
-    background: #22c55e;
-    box-shadow: 0 0 0 3px rgba(34,197,94,0.15);
-  }
-  #battery_status_banner.stale .dot {
-    background: #f59e0b;
-    box-shadow: 0 0 0 3px rgba(245,158,11,0.18);
-  }
+  #battery_status_banner { display: none; margin: 8px 0; padding: 10px 14px; border: var(--border) solid var(--line); border-radius: 4px; background: var(--surface); }
+  #battery_status_banner .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; background: var(--good); }
+  #battery_status_banner.stale .dot { background: var(--warn); }
 </style>
 
 <div id="battery_status_banner"></div>
 
 <div id="inventory"></div>
 <div id="tables"></div>
+
+</main>
 
 <script>
 
@@ -165,170 +147,27 @@
 
 <!-- Log Download Options Modal -->
 <style>
-  #log_options_modal {
-    display: none;
-    position: fixed;
-    z-index: 1001;
-    left: 0;
-    top: 0;
-    width: 100%;
-    height: 100%;
-    background-color: rgba(15, 23, 42, 0.6);
-    backdrop-filter: blur(4px);
-    overflow-y: auto;
-  }
-  .log-options-content {
-    background-color: #ffffff;
-    margin: 4% auto;
-    padding: 24px;
-    border: 1px solid #cbd5e1;
-    width: 640px;
-    max-width: 92%;
-    border-radius: 12px;
-    box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-    color: #1e293b;
-  }
-  .log-options-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    border-bottom: 1px solid #e2e8f0;
-    padding-bottom: 12px;
-    margin-bottom: 16px;
-  }
-  .log-options-header h2 {
-    margin: 0;
-    font-size: 20px;
-    color: #0f172a;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-  .log-options-close {
-    font-size: 24px;
-    font-weight: bold;
-    color: #64748b;
-    cursor: pointer;
-    border: none;
-    background: transparent;
-    line-height: 1;
-  }
-  .log-options-close:hover { color: #0f172a; }
-  .log-options-section {
-    background: #f8fafc;
-    border: 1px solid #e2e8f0;
-    border-radius: 8px;
-    padding: 14px 16px;
-    margin-bottom: 16px;
-  }
-  .log-options-section h3 {
-    margin: 0 0 12px 0;
-    font-size: 15px;
-    color: #0369a1;
-    border-bottom: 1px solid #e2e8f0;
-    padding-bottom: 6px;
-  }
-  .log-opt-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    margin-bottom: 10px;
-    font-size: 13px;
-  }
-  .log-opt-row:last-child { margin-bottom: 0; }
-  .log-opt-label {
-    flex: 1;
-    font-weight: 600;
-    color: #334155;
-    margin-right: 12px;
-  }
-  .log-opt-desc {
-    display: block;
-    font-weight: normal;
-    font-size: 11px;
-    color: #64748b;
-    margin-top: 2px;
-  }
-  .log-opt-input {
-    width: 140px;
-    padding: 6px 8px;
-    border: 1px solid #cbd5e1;
-    border-radius: 6px;
-    font-size: 13px;
-    background: #fff;
-    box-sizing: border-box;
-  }
-  .log-opt-input:focus {
-    outline: none;
-    border-color: #0284c7;
-    box-shadow: 0 0 0 2px rgba(2, 132, 199, 0.2);
-  }
-  .log-options-status {
-    padding: 8px 12px;
-    margin-bottom: 12px;
-    border-radius: 6px;
-    font-size: 12px;
-    display: none;
-  }
-  .log-options-status.success {
-    display: block;
-    background: #dcfce7;
-    color: #166534;
-    border: 1px solid #bbf7d0;
-  }
-  .log-options-status.error {
-    display: block;
-    background: #fee2e2;
-    color: #991b1b;
-    border: 1px solid #fecaca;
-  }
-  .log-options-actions {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    border-top: 1px solid #e2e8f0;
-    padding-top: 16px;
-    margin-top: 8px;
-  }
-  .btn-save-opt {
-    background: #16a34a;
-    color: white;
-    border: none;
-    padding: 8px 16px;
-    border-radius: 6px;
-    font-weight: 600;
-    cursor: pointer;
-    font-size: 13px;
-  }
-  .btn-save-opt:hover { background: #15803d; }
-  .btn-reset-opt {
-    background: #f1f5f9;
-    color: #475569;
-    border: 1px solid #cbd5e1;
-    padding: 8px 14px;
-    border-radius: 6px;
-    font-size: 13px;
-    cursor: pointer;
-  }
-  .btn-reset-opt:hover { background: #e2e8f0; color: #1e293b; }
-  .btn-cancel-opt {
-    background: transparent;
-    color: #64748b;
-    border: 1px solid #cbd5e1;
-    padding: 8px 14px;
-    border-radius: 6px;
-    font-size: 13px;
-    cursor: pointer;
-    margin-right: 8px;
-  }
-  .btn-cancel-opt:hover { background: #f8fafc; color: #1e293b; }
+  #log_options_modal { display: none; position: fixed; z-index: 1001; inset: 0; background: rgb(20 18 16 / 0.6); overflow-y: auto; }
+  .log-options-content { width: 680px; max-width: 94%; margin: 4vh auto; padding: 24px; border: var(--border) solid var(--line); border-radius: 6px; background: var(--surface); }
+  .log-options-header, .log-options-actions { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .log-options-header { margin-bottom: 16px; }
+  .log-options-header h2 { margin: 0; }
+  .log-options-close { min-width: 36px; font-size: 1.4rem !important; }
+  .log-options-section { padding: 14px 0; border-top: 1px solid var(--line); }
+  .log-opt-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+  .log-opt-label { flex: 1; font-weight: 600; }
+  .log-opt-desc { display: block; font-weight: 400; font-size: 0.9rem; color: var(--muted); }
+  .log-opt-input { width: 140px; }
+  .log-options-status { display: none; padding: 8px 12px; margin-bottom: 12px; border: var(--border) solid; border-radius: 4px; }
+  .log-options-status.success { display: block; background: var(--tint); border-color: var(--good); }
+  .log-options-status.error { display: block; background: var(--bad-tint); border-color: var(--bad); }
+  .log-options-actions { border-top: 1px solid var(--line); padding-top: 16px; }
 </style>
 
 <div id="log_options_modal">
-  <div class="log-options-content">
+  <div class="log-options-content page-buttons">
     <div class="log-options-header">
-      <h2><span>⚙️</span> Log Download Options</h2>
+      <h2><span></span> Log Download Options</h2>
       <button class="log-options-close" onclick="closeLogOptionsModal()">&times;</button>
     </div>
 
@@ -344,8 +183,8 @@
           <span class="log-opt-desc">Protocol chosen when single-click downloading logs.</span>
         </label>
         <select id="opt_default_method" class="log-opt-input" style="width: 210px;">
-          <option value="qgc">⚡ QGC Fast (400-600 KB/s)</option>
-          <option value="mavftp">📁 MAVFTP (~100 KB/s)</option>
+          <option value="qgc">QGC Fast (400-600 KB/s)</option>
+          <option value="mavftp">MAVFTP (~100 KB/s)</option>
         </select>
       </div>
 
@@ -368,7 +207,7 @@
 
     <!-- Section 2: QGC Fast Streaming Options -->
     <div class="log-options-section">
-      <h3>⚡ QGC Fast Streaming (Continuous LOG_DATA Bins)</h3>
+      <h3>QGC Fast Streaming (Continuous LOG_DATA Bins)</h3>
       
       <div class="log-opt-row">
         <label class="log-opt-label" for="opt_qgc_chunk_bins">
@@ -396,7 +235,7 @@
 
     <!-- Section 3: MAVFTP Options -->
     <div class="log-options-section">
-      <h3>📁 MAVFTP Protocol (Burst Read)</h3>
+      <h3>MAVFTP Protocol (Burst Read)</h3>
 
       <div class="log-opt-row">
         <label class="log-opt-label" for="opt_ftp_max_backlog">
@@ -440,10 +279,10 @@
     </div>
 
     <div class="log-options-actions">
-      <button class="btn-reset-opt" onclick="resetLogOptions()">Reset Defaults</button>
+      <button class="danger" onclick="resetLogOptions()">Reset Defaults</button>
       <div>
-        <button class="btn-cancel-opt" onclick="closeLogOptionsModal()">Cancel</button>
-        <button class="btn-save-opt" onclick="saveLogOptions()">Save & Apply</button>
+        <button onclick="closeLogOptionsModal()">Cancel</button>
+        <button class="primary" onclick="saveLogOptions()">Save & Apply</button>
       </div>
     </div>
   </div>

@@ -562,6 +562,14 @@ class FlightControllerLogService:
                     self._send_json(service.battery_public_status())
                     return
 
+                # Live summary for the WebTools main page.
+                if parsed.path == "/api/status":
+                    self._send_json({
+                        "armed": service.vehicle_is_armed(),
+                        "battery": service.battery_public_status(),
+                    })
+                    return
+
                 if parsed.path == "/api/servo-config":
                     try:
                         self._send_json(service.load_servo_config())

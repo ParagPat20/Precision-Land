@@ -55,15 +55,15 @@ function renderBatteryBanner(status) {
     el.classList.toggle("stale", !ok)
     el.title = ok ? "" : "Battery telemetry is stale or missing."
 
-    // Minimal themed content + a few clear emojis.
+    // Minimal themed content + units.
     el.innerHTML =
         `<span class="dot" aria-hidden="true"></span>` +
-        `<strong>🔋 Battery</strong> ` +
+        `<strong>Battery</strong> ` +
         `<span> ${vStr}</span>` +
         `<span class="muted"> · </span>` +
-        `<span><strong>⚡</strong> ${cStr}</span>` +
+        `<span>${cStr}</span>` +
         `<span class="muted"> · </span>` +
-        `<span><strong>🌡️</strong> ${tStr}</span>` +
+        `<span>${tStr}</span>` +
         `<span class="muted"> · age ${age}</span>`
 }
 
@@ -145,17 +145,8 @@ function renderLogDownloadBanner(status) {
 
         const cancelBtn = document.createElement("button")
         cancelBtn.id = "log_download_cancel_btn"
-        cancelBtn.textContent = "❌ Cancel Download"
-        cancelBtn.style.background = "#c62828"
-        cancelBtn.style.color = "white"
-        cancelBtn.style.border = "none"
-        cancelBtn.style.borderRadius = "4px"
-        cancelBtn.style.padding = "6px 14px"
-        cancelBtn.style.fontWeight = "bold"
-        cancelBtn.style.fontSize = "13px"
-        cancelBtn.style.cursor = "pointer"
-        cancelBtn.style.whiteSpace = "nowrap"
-        cancelBtn.style.boxShadow = "0 1px 3px rgba(0,0,0,0.2)"
+        cancelBtn.textContent = "Cancel Download"
+        cancelBtn.className = "danger"
         cancelBtn.title = "Immediately abort log download and free FC link"
         cancelBtn.addEventListener("click", async () => {
             cancelBtn.disabled = true
@@ -169,7 +160,7 @@ function renderLogDownloadBanner(status) {
             } catch (err) {
                 console.error("Failed to cancel download:", err)
                 cancelBtn.disabled = false
-                cancelBtn.textContent = "❌ Cancel Download"
+                cancelBtn.textContent = "Cancel Download"
             }
         })
         el.appendChild(cancelBtn)
@@ -266,16 +257,12 @@ function render_inventory(logs, source, transferStatus) {
     inventoryDiv.appendChild(title)
 
     const table = document.createElement("table")
-    table.style.width = "1200px"
-    table.style.borderCollapse = "collapse"
+    table.className = "data"
 
     const headerRow = document.createElement("tr")
     ;["Log ID", "Time", "Size", "State", "Action", "Download", "Open In"].forEach((text) => {
         const th = document.createElement("th")
         th.textContent = text
-        th.style.textAlign = "left"
-        th.style.padding = "8px"
-        th.style.borderBottom = "1px solid #ccc"
         headerRow.appendChild(th)
     })
     table.appendChild(headerRow)
@@ -283,33 +270,27 @@ function render_inventory(logs, source, transferStatus) {
     for (const log of logs) {
         const row = document.createElement("tr")
         if (log.is_latest) {
-            row.style.backgroundColor = "#eef6ff"
+            row.className = "latest"
         }
 
         const idCell = document.createElement("td")
-        idCell.style.padding = "8px"
         idCell.textContent = log.is_latest ? `${log.id} (latest)` : `${log.id}`
         row.appendChild(idCell)
 
         const timeCell = document.createElement("td")
-        timeCell.style.padding = "8px"
         timeCell.textContent = format_utc_time(log.time_utc)
         row.appendChild(timeCell)
 
         const sizeCell = document.createElement("td")
-        sizeCell.style.padding = "8px"
         sizeCell.textContent = format_size_bytes(log.size)
         row.appendChild(sizeCell)
 
         const stateCell = document.createElement("td")
-        stateCell.style.padding = "8px"
         const method = log.transfer_method === "qgc_log_request_data" ? "QGC fast transfer" : "LOG_REQUEST_DATA"
         stateCell.textContent = log.cached ? "Downloaded on RPi" : `Available on FC (${method})`
         row.appendChild(stateCell)
 
         const actionCell = document.createElement("td")
-        actionCell.style.padding = "8px"
-        actionCell.style.whiteSpace = "nowrap"
 
         if (log.cached) {
             const button = document.createElement("button")
@@ -330,28 +311,16 @@ function render_inventory(logs, source, transferStatus) {
             actionCell.appendChild(button)
         } else {
             const btnQGC = document.createElement("button")
-            btnQGC.textContent = "⚡ QGC Fast (~500 KB/s)"
+            btnQGC.textContent = "QGC Fast (~500 KB/s)"
             btnQGC.title = "Download log at high-speed via UDP streaming (400-600 KB/s)"
             btnQGC.setAttribute("data-fc-download-btn", "1")
+            btnQGC.className = "primary"
             btnQGC.style.marginRight = "6px"
-            btnQGC.style.backgroundColor = "#2e7d32"
-            btnQGC.style.color = "white"
-            btnQGC.style.border = "none"
-            btnQGC.style.padding = "5px 9px"
-            btnQGC.style.borderRadius = "4px"
-            btnQGC.style.cursor = "pointer"
-            btnQGC.style.fontWeight = "bold"
 
             const btnFTP = document.createElement("button")
-            btnFTP.textContent = "📁 MAVFTP"
+            btnFTP.textContent = "MAVFTP"
             btnFTP.title = "Download log via MAVLink FTP (transactional packet stream)"
             btnFTP.setAttribute("data-fc-download-btn", "1")
-            btnFTP.style.backgroundColor = "#1565c0"
-            btnFTP.style.color = "white"
-            btnFTP.style.border = "none"
-            btnFTP.style.padding = "5px 9px"
-            btnFTP.style.borderRadius = "4px"
-            btnFTP.style.cursor = "pointer"
 
             const block = transferStatus && transferStatus.busy === true
             if (block) {
@@ -385,8 +354,8 @@ function render_inventory(logs, source, transferStatus) {
                 } catch (error) {
                     btnQGC.disabled = false
                     btnFTP.disabled = false
-                    btnQGC.textContent = "⚡ QGC Fast (~500 KB/s)"
-                    btnFTP.textContent = "📁 MAVFTP"
+                    btnQGC.textContent = "QGC Fast (~500 KB/s)"
+                    btnFTP.textContent = "MAVFTP"
                     const msg = String(error.message || error)
                     if (!msg.toLowerCase().includes("cancel")) {
                         alert(msg)
@@ -404,9 +373,8 @@ function render_inventory(logs, source, transferStatus) {
 
         // --- "Download to PC" button: forces browser save-as dialog ---
         const dlCell = document.createElement("td")
-        dlCell.style.padding = "8px"
         const dlBtn = document.createElement("button")
-        dlBtn.textContent = "\u2B07 Download"
+        dlBtn.textContent = "Download"
         dlBtn.title = log.cached
             ? "Download this log file to your computer"
             : "Download to RPi first, then you can download to your PC."
@@ -429,7 +397,6 @@ function render_inventory(logs, source, transferStatus) {
 
         // --- "Open In" button: serves file inline for in-page analysis tools ---
         const openCell = document.createElement("td")
-        openCell.style.padding = "8px"
         const openButton = document.createElement("button")
         openButton.textContent = "Open In"
         openButton.disabled = !log.cached
@@ -700,7 +667,7 @@ function setup_table(logs) {
         board_details.appendChild(document.createElement("br"))
 
         const table_div = document.createElement("div")
-        table_div.style.width = "1200px"
+        table_div.style.minWidth = "1000px"
         board_details.appendChild(table_div)
 
         // custom formatter to add a param download button
@@ -796,7 +763,7 @@ function setup_table(logs) {
                 const link = document.createElement("a")
                 link.href = "https://ardupilot.org/copter/docs/common-watchdog.html#crash-dump"
                 link.appendChild(document.createTextNode("documentation"))
-                link.style="color:red;"
+                link.style="color:var(--bad);"
 
                 para.appendChild(link)
                 para.appendChild(document.createTextNode("."))
@@ -812,7 +779,7 @@ function setup_table(logs) {
                 const link = document.createElement("a")
                 link.href = "https://ardupilot.org/copter/docs/common-watchdog.html#independent-watchdog-and-crash-dump"
                 link.appendChild(document.createTextNode("documentation"))
-                link.style="color:red;"
+                link.style="color:var(--bad);"
 
                 para.appendChild(link)
                 para.appendChild(document.createTextNode("."))

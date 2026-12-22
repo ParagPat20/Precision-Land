@@ -10,8 +10,8 @@ function apiUrl(path) {
 function setStatus(message, isError = false) {
     const el = document.getElementById("status")
     el.textContent = message
-    el.style.borderColor = isError ? "#b42318" : "#b9c3cf"
-    el.style.background = isError ? "#fff1f0" : "#ffffff"
+    el.style.borderColor = isError ? "var(--bad)" : "var(--line)"
+    el.style.background = isError ? "var(--bad-tint)" : "var(--surface)"
 }
 
 function setBusy(busy) {
@@ -134,7 +134,7 @@ function buildTable() {
                 title: "Units",
                 field: "units",
                 width: 85,
-                formatter: (cell) => cell.getValue() ? `<span style="font-weight:600; color:#475569;">${escapeHtml(cell.getValue())}</span>` : ""
+                formatter: (cell) => cell.getValue() ? `<span style="font-weight:600; color:var(--muted);">${escapeHtml(cell.getValue())}</span>` : ""
             },
             {
                 title: "Description",
@@ -149,20 +149,20 @@ function buildTable() {
 
                     let html = ""
                     if (disp) {
-                        html += `<div style="font-weight:600; color:#0f172a; margin-bottom:2px;">${escapeHtml(disp)}</div>`
+                        html += `<div style="font-weight:600; color:var(--text); margin-bottom:2px;">${escapeHtml(disp)}</div>`
                     }
                     if (desc) {
-                        html += `<div style="color:#334155; line-height:1.35; white-space:normal;">${escapeHtml(desc)}</div>`
+                        html += `<div style="color:var(--text); line-height:1.35; white-space:normal;">${escapeHtml(desc)}</div>`
                     }
                     if (options && typeof options === "object") {
                         const optEntries = Object.entries(options).map(([k, v]) =>
-                            `<span style="display:inline-block; margin-right:8px; font-size:11px; color:#475569;"><b style="color:#0f172a;">${escapeHtml(k)}:</b> ${escapeHtml(v)}</span>`
+                            `<span style="display:inline-block; margin-right:8px; font-size:11px; color:var(--muted);"><b style="color:var(--text);">${escapeHtml(k)}:</b> ${escapeHtml(v)}</span>`
                         ).join("")
-                        html += `<div style="margin-top:4px; padding:3px 6px; background:#f1f5f9; border:1px solid #e2e8f0; border-radius:4px; font-size:11px;">${optEntries}</div>`
+                        html += `<div style="margin-top:4px; padding:3px 6px; background:var(--sunken); border:1px solid var(--line); border-radius:4px; font-size:11px;">${optEntries}</div>`
                     } else if (range) {
-                        html += `<div style="margin-top:3px; font-size:11px; color:#64748b;"><b>Range:</b> ${escapeHtml(range)}</div>`
+                        html += `<div style="margin-top:3px; font-size:11px; color:var(--muted);"><b>Range:</b> ${escapeHtml(range)}</div>`
                     }
-                    return html || '<span style="color:#94a3b8; font-style:italic;">No description available</span>'
+                    return html || '<span style="color:var(--muted); font-style:italic;">No description available</span>'
                 },
                 tooltip: (cell) => {
                     const data = cell.getRow().getData()
@@ -178,7 +178,7 @@ function buildTable() {
             { title: "Type", field: "type", width: 70 },
         ],
         rowFormatter: (row) => {
-            row.getElement().style.backgroundColor = row.getData().changed ? "#fff8e1" : ""
+            row.getElement().style.backgroundColor = row.getData().changed ? "var(--warn-tint)" : ""
         },
         initialSort: [{ column: "name", dir: "asc" }],
     })

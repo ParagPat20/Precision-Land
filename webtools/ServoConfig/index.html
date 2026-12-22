@@ -5,88 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>Servo Controller & Mechanism Test Tool</title>
 <link rel="icon" href="/webtools/images/AP_favicon.png">
+<link rel="stylesheet" href="/webtools/theme/theme.css">
+<script src="/webtools/theme/theme.js"></script>
 <style>
-  :root {
-    --bg-main: #f8fafc;
-    --card-bg: #ffffff;
-    --text-primary: #0f172a;
-    --text-secondary: #475569;
-    --border-color: #e2e8f0;
-    --primary: #2563eb;
-    --primary-hover: #1d4ed8;
-    --success: #16a34a;
-    --success-hover: #15803d;
-    --warning: #ea580c;
-    --danger: #dc2626;
-    --danger-hover: #b91c1c;
-    --radius: 8px;
-    --shadow-sm: 0 1px 3px rgba(0,0,0,0.06);
-    --shadow-md: 0 4px 6px -1px rgba(0,0,0,0.08);
-  }
-
-  * { box-sizing: border-box; }
-  body {
-    margin: 0;
-    padding: 20px 24px;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-    color: var(--text-primary);
-    background: var(--bg-main);
-    line-height: 1.45;
-  }
-
-  .container {
-    max-width: 1480px;
-    margin: 0 auto;
-  }
-
-  /* Navigation Bar */
-  .nav-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 12px;
-    margin-bottom: 20px;
-  }
-  .title-group h1 {
-    margin: 0;
-    font-size: 26px;
-    font-weight: 700;
-    color: var(--text-primary);
-    display: flex;
-    align-items: center;
-    gap: 10px;
-  }
-  .title-group p {
-    margin: 4px 0 0 0;
-    font-size: 13px;
-    color: var(--text-secondary);
-  }
-  .nav-links {
-    display: flex;
-    gap: 6px;
-    background: #e2e8f0;
-    padding: 4px;
-    border-radius: 8px;
-    font-size: 13px;
-  }
-  .nav-links a {
-    padding: 6px 14px;
-    text-decoration: none;
-    color: #475569;
-    font-weight: 600;
-    border-radius: 6px;
-    transition: all 0.15s ease;
-  }
-  .nav-links a:hover {
-    color: #0f172a;
-  }
-  .nav-links a.active {
-    background: #ffffff;
-    color: var(--primary);
-    box-shadow: 0 1px 3px rgba(0,0,0,0.1);
-  }
-
   /* Drone Autonomy Mode Banner */
   .drone-mode-banner {
     display: flex;
@@ -95,19 +16,18 @@
     flex-wrap: wrap;
     gap: 16px;
     padding: 16px 20px;
-    border-radius: var(--radius);
-    background: #ffffff;
-    border: 2px solid #cbd5e1;
+    border-radius: 4px;
+    background: var(--surface);
+    border: 2px solid var(--line);
     margin-bottom: 20px;
-    box-shadow: var(--shadow-sm);
-  }
+    }
   .drone-mode-banner.active-mode {
-    border-color: #86efac;
-    background: #f0fdf4;
+    border-color: var(--good);
+    background: var(--tint);
   }
   .drone-mode-banner.paused-mode {
-    border-color: #fdba74;
-    background: #fff7ed;
+    border-color: var(--warn);
+    background: var(--warn-tint);
   }
   .mode-indicator {
     display: flex;
@@ -115,72 +35,37 @@
     gap: 12px;
   }
   .status-dot {
+    flex: none;
     width: 14px;
     height: 14px;
     border-radius: 50%;
-    background: #94a3b8;
+    background: var(--muted);
   }
-  .status-dot.green { background: #22c55e; box-shadow: 0 0 0 4px rgba(34,197,94,0.2); }
-  .status-dot.orange { background: #f97316; box-shadow: 0 0 0 4px rgba(249,115,22,0.2); }
-  .status-dot.red { background: #ef4444; }
+  .status-dot.green { background: var(--good); }
+  .status-dot.orange { background: var(--warn); }
+  .status-dot.red { background: var(--bad); }
   .mode-title {
     font-size: 16px;
     font-weight: 700;
   }
   .mode-desc {
-    font-size: 12px;
-    color: var(--text-secondary);
+    font-size: 0.87rem;
+    color: var(--muted);
     margin-top: 2px;
   }
 
-  /* Button Styles */
-  button {
-    font-family: inherit;
-    font-size: 13px;
-    font-weight: 600;
-    padding: 8px 14px;
-    border-radius: 6px;
-    border: 1px solid #cbd5e1;
-    background: #ffffff;
-    color: #1e293b;
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    transition: all 0.15s ease;
-  }
-  button:hover:not(:disabled) {
-    background: #f1f5f9;
-    border-color: #94a3b8;
-  }
-  button:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
-  }
-  button.btn-primary { background: var(--primary); color: #fff; border-color: var(--primary); }
-  button.btn-primary:hover:not(:disabled) { background: var(--primary-hover); }
-  button.btn-success { background: var(--success); color: #fff; border-color: var(--success); }
-  button.btn-success:hover:not(:disabled) { background: var(--success-hover); }
-  button.btn-danger { background: var(--danger); color: #fff; border-color: var(--danger); }
-  button.btn-danger:hover:not(:disabled) { background: var(--danger-hover); }
-  button.btn-warning { background: var(--warning); color: #fff; border-color: var(--warning); }
-  button.btn-sm { padding: 4px 8px; font-size: 11px; }
-
   /* Quick Actions Toolbar */
   .toolbar-card {
-    background: var(--card-bg);
-    border: 1px solid var(--border-color);
-    border-radius: var(--radius);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 4px;
     padding: 14px 18px;
     margin-bottom: 20px;
-    box-shadow: var(--shadow-sm);
-  }
+    }
   .toolbar-title {
-    font-size: 12px;
+    font-size: 0.87rem;
     font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--text-secondary);
+            color: var(--muted);
     margin-bottom: 10px;
   }
   .toolbar-buttons {
@@ -198,12 +83,11 @@
     margin-bottom: 24px;
   }
   .servo-card {
-    background: var(--card-bg);
-    border: 1px solid var(--border-color);
-    border-radius: var(--radius);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 4px;
     padding: 16px;
-    box-shadow: var(--shadow-sm);
-    display: flex;
+      display: flex;
     flex-direction: column;
     gap: 12px;
     transition: border-color 0.15s;
@@ -222,21 +106,20 @@
     font-weight: 700;
   }
   .servo-subtitle {
-    font-size: 12px;
-    color: var(--text-secondary);
+    font-size: 0.87rem;
+    color: var(--muted);
     margin-top: 2px;
   }
   .badge {
     padding: 3px 8px;
     border-radius: 999px;
-    font-size: 11px;
+    font-size: 0.87rem;
     font-weight: 700;
-    text-transform: uppercase;
-  }
-  .badge-st { background: #dbeafe; color: #1e40af; }
-  .badge-sc { background: #fef3c7; color: #92400e; }
-  .badge-online { background: #dcfce7; color: #166534; }
-  .badge-offline { background: #fee2e2; color: #991b1b; }
+      }
+  .badge-st { background: var(--sunken); color: var(--text); }
+  .badge-sc { background: var(--sunken); color: var(--text); }
+  .badge-online { background: var(--tint); color: var(--good); }
+  .badge-offline { background: var(--bad-tint); color: var(--bad); }
 
   /* Encoder Position Display */
   .position-box {
@@ -244,32 +127,33 @@
     justify-content: space-between;
     align-items: baseline;
     padding: 10px 14px;
-    background: #f8fafc;
-    border: 1px solid #e2e8f0;
+    background: var(--sunken);
+    border: 1px solid var(--line);
     border-radius: 6px;
   }
   .pos-number {
     font-size: 28px;
     font-weight: 800;
-    font-family: monospace;
-    color: #0f172a;
+    font-family: var(--display);
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
   }
   .pos-degrees {
-    font-size: 13px;
-    color: var(--text-secondary);
+    font-size: 0.93rem;
+    color: var(--muted);
   }
   .progress-track {
     width: 100%;
     height: 8px;
-    background: #e2e8f0;
+    background: var(--line);
     border-radius: 4px;
     overflow: hidden;
   }
   .progress-fill {
     height: 100%;
-    background: var(--primary);
+    background: var(--accent);
     width: 0%;
-    transition: width 0.2s ease;
+    transition: none;
   }
 
   /* Telemetry Meta Stats */
@@ -277,19 +161,19 @@
     display: grid;
     grid-template-columns: repeat(4, 1fr);
     gap: 6px;
-    background: #f8fafc;
+    background: var(--sunken);
     padding: 8px;
     border-radius: 6px;
-    font-size: 11px;
+    font-size: 0.87rem;
     text-align: center;
   }
   .telemetry-item b {
     display: block;
-    color: var(--text-primary);
-    font-size: 12px;
+    color: var(--text);
+    font-size: 0.87rem;
   }
   .telemetry-item span {
-    color: var(--text-secondary);
+    color: var(--muted);
   }
 
   /* Jog & Slider Control */
@@ -303,28 +187,27 @@
     cursor: pointer;
   }
   .control-row input[type="number"] {
-    width: 76px;
+    width: 92px;
     padding: 6px;
-    border: 1px solid #cbd5e1;
+    border: 1px solid var(--line);
     border-radius: 4px;
-    font-size: 12px;
+    font-size: 0.87rem;
     text-align: center;
   }
 
   /* Two Column Layout for Subsystem & Config */
   .panels-row {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(450px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 450px), 1fr));
     gap: 16px;
     margin-bottom: 24px;
   }
   .panel-card {
-    background: var(--card-bg);
-    border: 1px solid var(--border-color);
-    border-radius: var(--radius);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 4px;
     padding: 16px 20px;
-    box-shadow: var(--shadow-sm);
-  }
+    }
   .panel-card h2 {
     margin: 0 0 12px 0;
     font-size: 17px;
@@ -338,25 +221,25 @@
   .config-table {
     width: 100%;
     border-collapse: collapse;
-    font-size: 12px;
+    font-size: 0.87rem;
     margin-top: 10px;
   }
   .config-table th, .config-table td {
     padding: 8px 10px;
-    border-bottom: 1px solid #e2e8f0;
+    border-bottom: 1px solid var(--line);
     text-align: left;
   }
   .config-table th {
-    background: #f8fafc;
+    background: var(--sunken);
     font-weight: 700;
-    color: var(--text-secondary);
+    color: var(--muted);
   }
   .config-table input[type="number"] {
-    width: 74px;
+    width: 92px;
     padding: 4px 6px;
-    border: 1px solid #cbd5e1;
+    border: 1px solid var(--line);
     border-radius: 4px;
-    font-size: 12px;
+    font-size: 0.87rem;
   }
 
   /* Log Console */
@@ -379,22 +262,12 @@
 </style>
 </head>
 <body>
-<div class="container">
+<site-nav></site-nav>
+<main class="page">
 
-  <!-- Header & Navigation -->
-  <header class="nav-header">
-    <div class="title-group">
-      <h1>🎛️ Servo Controller & Mechanism Tool</h1>
-      <p>Interactive testing, jog calibration, and teach-in for ST3215 Dual Lids (ID 1 & 2) and SC09 Latches (ID 3 & 4)</p>
-    </div>
-    <div class="nav-links">
-      <a href="/webtools/CodebaseParams/index.html">Codebase Params</a>
-      <a href="/webtools/ParamViewer/index.html">CUAV Params</a>
-      <a href="/webtools/ServoConfig/index.html" class="active">Servo Config & Test</a>
-      <a href="/webtools/FlightVideos/index.html">Flight Videos</a>
-      <a href="/webtools/LogFinder/index.html">Log Finder</a>
-      <a href="/webtools/index.html">All Tools</a>
-    </div>
+  <header class="page-head">
+    <h1>Servo Config &amp; Test</h1>
+    <p>Move, calibrate and teach the ST3215 lid lifters (ID 1 and 2) and the SC09 locking latches (ID 3 and 4).</p>
   </header>
 
   <!-- 1. Drone Autonomy Mode Control Banner -->
@@ -406,9 +279,9 @@
         <div id="drone_mode_desc" class="mode-desc">ServoController is actively monitoring MAVLink Channel 16 / autonomous flight triggers.</div>
       </div>
     </div>
-    <div style="display:flex; gap:10px; align-items:center;">
-      <span id="port_badge" style="font-size:12px; font-weight:600; color:#475569; background:#f1f5f9; padding:6px 10px; border-radius:6px; border:1px solid #cbd5e1;">Port: Detecting...</span>
-      <button id="btn_toggle_drone_mode" class="btn-warning" onclick="toggleDroneMode()">🛑 Pause Drone Mode for Manual Testing</button>
+    <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center;">
+      <span id="port_badge" style="overflow-wrap:anywhere; font-size:0.87rem; font-weight:600; color:var(--muted); background:var(--sunken); padding:6px 10px; border-radius:6px; border:1px solid var(--line);">Port: Detecting...</span>
+      <button id="btn_toggle_drone_mode" class="btn-warning" onclick="toggleDroneMode()">Pause Drone Mode for Manual Testing</button>
     </div>
   </div>
 
@@ -416,17 +289,17 @@
   <div class="toolbar-card">
     <div class="toolbar-title">Full Mechanism Sequence & Calibration Actions</div>
     <div class="toolbar-buttons">
-      <button class="btn-danger" onclick="executeSequence('lock_sequence')">🔒 Run Full Lock Sequence</button>
-      <button class="btn-primary" onclick="executeSequence('unlock_sequence')">🔓 Run Full Unlock Sequence</button>
-      <span style="border-right: 1px solid #cbd5e1; height:24px; margin: 0 4px;"></span>
-      <button class="btn-success" onclick="captureLiveSequence('lock')">📸 Capture Live as Lock Target</button>
-      <button class="btn-success" onclick="captureLiveSequence('unlock')">📸 Capture Live as Unlock Target</button>
-      <span style="border-right: 1px solid #cbd5e1; height:24px; margin: 0 4px;"></span>
-      <button onclick="relaxAllServos()" title="Torque OFF: allows manually moving the lids and latches by hand">🔓 Relax All (Torque OFF)</button>
-      <button onclick="holdAllServos()" title="Torque ON: holds all servos at their current live encoder positions">🔒 Hold All (Torque ON)</button>
-      <span style="border-right: 1px solid #cbd5e1; height:24px; margin: 0 4px;"></span>
-      <button onclick="fetchStatus()">🔄 Refresh Status</button>
-      <label style="font-size:12px; color:var(--text-secondary); display:inline-flex; align-items:center; gap:4px; margin-left:6px; cursor:pointer;">
+      <button class="btn-danger" onclick="executeSequence('lock_sequence')">Run Full Lock Sequence</button>
+      <button class="btn-primary" onclick="executeSequence('unlock_sequence')">Run Full Unlock Sequence</button>
+      <span style="border-right: 1px solid var(--line); height:24px; margin: 0 4px;"></span>
+      <button class="btn-success" onclick="captureLiveSequence('lock')">Capture Live as Lock Target</button>
+      <button class="btn-success" onclick="captureLiveSequence('unlock')">Capture Live as Unlock Target</button>
+      <span style="border-right: 1px solid var(--line); height:24px; margin: 0 4px;"></span>
+      <button onclick="relaxAllServos()" title="Torque OFF: allows manually moving the lids and latches by hand">Relax All (Torque OFF)</button>
+      <button onclick="holdAllServos()" title="Torque ON: holds all servos at their current live encoder positions">Hold All (Torque ON)</button>
+      <span style="border-right: 1px solid var(--line); height:24px; margin: 0 4px;"></span>
+      <button onclick="fetchStatus()">Refresh Status</button>
+      <label style="font-size:0.87rem; color:var(--muted); display:inline-flex; align-items:center; gap:4px; margin-left:6px; cursor:pointer;">
         <input type="checkbox" id="auto_refresh" checked onchange="toggleAutoRefresh(this.checked)"> Auto-Refresh (1s)
       </label>
     </div>
@@ -435,7 +308,7 @@
   <!-- 3. Four Live Servo Telemetry Cards -->
   <div class="servo-grid" id="servo_cards_container">
     <!-- Populated dynamically by JavaScript -->
-    <div style="grid-column: 1 / -1; text-align:center; padding:30px; color:#64748b;">Loading connected servos...</div>
+    <div style="grid-column: 1 / -1; text-align:center; padding:30px; color:var(--muted);">Loading connected servos...</div>
   </div>
 
   <!-- 4. Subsystem Sync Movement & Calibration Panels -->
@@ -443,28 +316,28 @@
 
     <!-- Dual Lid Control -->
     <div class="panel-card">
-      <h2>🚀 Dual Lid Synchronized Control (ID 1 & 2)</h2>
-      <p style="font-size:12px; color:var(--text-secondary); margin-top:0;">Simultaneously controls ST3215 Dual Lid lifters with synchronized motion and encoder tolerance monitoring.</p>
+      <h2>Dual Lid Synchronized Control (ID 1 & 2)</h2>
+      <p style="font-size:0.87rem; color:var(--muted); margin-top:0;">Simultaneously controls ST3215 Dual Lid lifters with synchronized motion and encoder tolerance monitoring.</p>
       
       <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px; margin-bottom:12px;">
         <div>
-          <label style="font-size:11px; font-weight:700; color:var(--text-secondary);">ID 1 Target Position (0-4095):</label>
-          <input type="number" id="dual_lid_tgt1" value="2048" style="width:100%; padding:6px; border:1px solid #cbd5e1; border-radius:4px; font-size:13px;">
+          <label style="font-size:0.87rem; font-weight:700; color:var(--muted);">ID 1 Target Position (0-4095):</label>
+          <input type="number" id="dual_lid_tgt1" value="2048" style="width:100%; padding:6px; border:1px solid var(--line); border-radius:4px; font-size:0.93rem;">
         </div>
         <div>
-          <label style="font-size:11px; font-weight:700; color:var(--text-secondary);">ID 2 Target Position (0-4095):</label>
-          <input type="number" id="dual_lid_tgt2" value="2048" style="width:100%; padding:6px; border:1px solid #cbd5e1; border-radius:4px; font-size:13px;">
+          <label style="font-size:0.87rem; font-weight:700; color:var(--muted);">ID 2 Target Position (0-4095):</label>
+          <input type="number" id="dual_lid_tgt2" value="2048" style="width:100%; padding:6px; border:1px solid var(--line); border-radius:4px; font-size:0.93rem;">
         </div>
       </div>
 
       <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px; margin-bottom:14px;">
         <div>
-          <label style="font-size:11px; font-weight:700; color:var(--text-secondary);">Speed (steps/s):</label>
-          <input type="number" id="dual_lid_speed" value="2400" style="width:100%; padding:6px; border:1px solid #cbd5e1; border-radius:4px; font-size:13px;">
+          <label style="font-size:0.87rem; font-weight:700; color:var(--muted);">Speed (steps/s):</label>
+          <input type="number" id="dual_lid_speed" value="2400" style="width:100%; padding:6px; border:1px solid var(--line); border-radius:4px; font-size:0.93rem;">
         </div>
         <div>
-          <label style="font-size:11px; font-weight:700; color:var(--text-secondary);">Tolerance (±ticks):</label>
-          <input type="number" id="dual_lid_tol" value="70" style="width:100%; padding:6px; border:1px solid #cbd5e1; border-radius:4px; font-size:13px;">
+          <label style="font-size:0.87rem; font-weight:700; color:var(--muted);">Tolerance (±ticks):</label>
+          <input type="number" id="dual_lid_tol" value="70" style="width:100%; padding:6px; border:1px solid var(--line); border-radius:4px; font-size:0.93rem;">
         </div>
       </div>
 
@@ -477,23 +350,23 @@
 
     <!-- Dual Latch Control -->
     <div class="panel-card">
-      <h2>🔐 Dual Latch Synchronized Control (ID 3 & 4)</h2>
-      <p style="font-size:12px; color:var(--text-secondary); margin-top:0;">Controls SC09 locking latches / kadi pins to mechanically lock or release the dual lids.</p>
+      <h2>Dual Latch Synchronized Control (ID 3 & 4)</h2>
+      <p style="font-size:0.87rem; color:var(--muted); margin-top:0;">Controls SC09 locking latches / kadi pins to mechanically lock or release the dual lids.</p>
 
       <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px; margin-bottom:12px;">
         <div>
-          <label style="font-size:11px; font-weight:700; color:var(--text-secondary);">ID 3 Latch Target (0-1023):</label>
-          <input type="number" id="latch_tgt3" value="520" style="width:100%; padding:6px; border:1px solid #cbd5e1; border-radius:4px; font-size:13px;">
+          <label style="font-size:0.87rem; font-weight:700; color:var(--muted);">ID 3 Latch Target (0-1023):</label>
+          <input type="number" id="latch_tgt3" value="520" style="width:100%; padding:6px; border:1px solid var(--line); border-radius:4px; font-size:0.93rem;">
         </div>
         <div>
-          <label style="font-size:11px; font-weight:700; color:var(--text-secondary);">ID 4 Latch Target (0-1023):</label>
-          <input type="number" id="latch_tgt4" value="700" style="width:100%; padding:6px; border:1px solid #cbd5e1; border-radius:4px; font-size:13px;">
+          <label style="font-size:0.87rem; font-weight:700; color:var(--muted);">ID 4 Latch Target (0-1023):</label>
+          <input type="number" id="latch_tgt4" value="700" style="width:100%; padding:6px; border:1px solid var(--line); border-radius:4px; font-size:0.93rem;">
         </div>
       </div>
 
       <div style="margin-bottom:14px;">
-        <label style="font-size:11px; font-weight:700; color:var(--text-secondary);">Latch Speed:</label>
-        <input type="number" id="latch_speed" value="1500" style="width:100%; padding:6px; border:1px solid #cbd5e1; border-radius:4px; font-size:13px;">
+        <label style="font-size:0.87rem; font-weight:700; color:var(--muted);">Latch Speed:</label>
+        <input type="number" id="latch_speed" value="1500" style="width:100%; padding:6px; border:1px solid var(--line); border-radius:4px; font-size:0.93rem;">
       </div>
 
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
@@ -509,16 +382,16 @@
   <div class="panel-card" style="margin-bottom:24px;">
     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
       <div>
-        <h2 style="margin:0;">⚙️ Calibrated Sequence Configuration</h2>
-        <span style="font-size:12px; color:var(--text-secondary);">Modifications sync directly with <code>servo_sequences.json</code> and companion parameters (<code>SERVO_1_LOCK_POS</code>, etc.).</span>
+        <h2 style="margin:0;">Calibrated Sequence Configuration</h2>
+        <span style="font-size:0.87rem; color:var(--muted);">Modifications sync directly with <code>servo_sequences.json</code> and companion parameters (<code>SERVO_1_LOCK_POS</code>, etc.).</span>
       </div>
       <div style="display:flex; gap:8px;">
-        <button class="btn-success" onclick="saveSequenceConfigFromTable()">💾 Save Configuration</button>
-        <button onclick="reloadSequenceConfig()">↺ Reload</button>
+        <button class="btn-success" onclick="saveSequenceConfigFromTable()">Save Configuration</button>
+        <button onclick="reloadSequenceConfig()">Reload</button>
       </div>
     </div>
 
-    <table class="config-table">
+    <div class="scroll"><table class="config-table">
       <thead>
         <tr>
           <th>Servo ID & Role</th>
@@ -531,21 +404,21 @@
         </tr>
       </thead>
       <tbody id="sequence_config_tbody">
-        <tr><td colspan="7" style="text-align:center; padding:15px; color:#64748b;">Loading sequence configuration...</td></tr>
+        <tr><td colspan="7" style="text-align:center; padding:15px; color:var(--muted);">Loading sequence configuration...</td></tr>
       </tbody>
-    </table>
+    </table></div>
   </div>
 
   <!-- 6. Real-time Activity Log -->
   <div class="panel-card">
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-      <span style="font-size:12px; font-weight:700; text-transform:uppercase; letter-spacing:0.05em; color:var(--text-secondary);">Activity & Response Console</span>
+      <span style="font-size:0.87rem; font-weight:700; color:var(--muted);">Activity & Response Console</span>
       <button class="btn-sm" onclick="document.getElementById('activity_log').textContent=''">Clear Console</button>
     </div>
     <div id="activity_log">Ready. System initialized.</div>
   </div>
 
-</div>
+</main>
 
 <script>
 let droneModeActive = true;
@@ -614,14 +487,14 @@ function renderStatus(data) {
     title.textContent = "Drone Autonomy Mode: ACTIVE";
     desc.textContent = "ServoController is actively listening to MAVLink Channel 16 / autonomous flight triggers.";
     btn.className = "btn-warning";
-    btn.textContent = "🛑 Pause Drone Mode for Manual Testing";
+    btn.textContent = "Pause Drone Mode for Manual Testing";
   } else {
     banner.className = "drone-mode-banner paused-mode";
     dot.className = "status-dot orange";
     title.textContent = "Drone Autonomy Mode: PAUSED (Manual Testing Mode)";
     desc.textContent = "Background flight triggers are stopped. Servos can be safely tested without autopilot interference.";
     btn.className = "btn-success";
-    btn.textContent = "▶ Resume Drone Mode (Re-enable Autonomous Flight)";
+    btn.textContent = "Resume Drone Mode (Re-enable Autonomous Flight)";
   }
 
   // Render 4 Servo Cards
@@ -637,9 +510,9 @@ function renderServoCards(data) {
   const seq = data.sequence_config || { lock: {}, unlock: {} };
 
   if (servos.length === 0) {
-    container.innerHTML = `<div style="grid-column: 1 / -1; text-align:center; padding:30px; color:#ef4444; background:#fff; border-radius:8px; border:1px solid #fecaca;">
+    container.innerHTML = `<div style="grid-column: 1 / -1; text-align:center; padding:30px; color:var(--bad); background:var(--surface); border-radius:8px; border:1px solid var(--bad);">
       <b>No servos detected on the serial bus.</b> Check physical power (12V for ST3215, 7.4V for SC09) and USB connection.
-      <div style="margin-top:10px;"><button class="btn-primary" onclick="apiPost('connect')">🔌 Retry / Connect Servos</button></div>
+      <div style="margin-top:10px;"><button class="btn-primary" onclick="apiPost('connect')">Retry / Connect Servos</button></div>
     </div>`;
     return;
   }
@@ -682,12 +555,12 @@ function renderServoCards(data) {
 
       <div class="position-box">
         <div>
-          <span style="font-size:11px; text-transform:uppercase; font-weight:700; color:#64748b;">Live Encoder</span>
+          <span style="font-size:0.87rem; font-weight:700; color:var(--muted);">Live Encoder</span>
           <div class="pos-number" id="pos_val_${s.id}">${pos}</div>
         </div>
         <div style="text-align:right;">
           <div class="pos-degrees">${deg}</div>
-          <span style="font-size:11px; font-weight:600; color:${torqueOn ? '#16a34a' : '#ea580c'};">${torqueOn ? '🔒 Torque ON' : '🔓 Torque OFF'}</span>
+          <span style="font-size:0.87rem; font-weight:600; color:${torqueOn ? 'var(--good)' : 'var(--warn)'};">${torqueOn ? 'Torque ON' : 'Torque OFF'}</span>
         </div>
       </div>
 
@@ -716,7 +589,7 @@ function renderServoCards(data) {
 
       <!-- Quick Step Jogs -->
       <div style="display:flex; justify-content:space-between; align-items:center;">
-        <span style="font-size:11px; font-weight:700; color:var(--text-secondary);">Fine Jog:</span>
+        <span style="font-size:0.87rem; font-weight:700; color:var(--muted);">Fine Jog:</span>
         <div style="display:flex; gap:4px;">
           <button class="btn-sm" onclick="jogServo(${s.id}, -50)">-50</button>
           <button class="btn-sm" onclick="jogServo(${s.id}, -10)">-10</button>
@@ -772,8 +645,8 @@ function renderConfigTable(cfg) {
     return `
     <tr>
       <td><b>ID ${r.id}</b>: ${r.role}</td>
-      <td style="color:#64748b;">${r.type}</td>
-      <td><span style="font-weight:700; color:#0f172a;" id="tbl_live_${r.id}">${livePos}</span></td>
+      <td style="color:var(--muted);">${r.type}</td>
+      <td><span style="font-weight:700; color:var(--text);" id="tbl_live_${r.id}">${livePos}</span></td>
       <td><input type="number" id="tbl_lk_${r.id}" value="${lkVal}"></td>
       <td><input type="number" id="tbl_un_${r.id}" value="${unVal}"></td>
       <td><input type="number" id="tbl_spd_${r.id}" value="${spdVal}"></td>
