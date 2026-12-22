@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flight Videos</title>
+<link rel="icon" href="/webtools/images/AP_favicon.png">
+<style>
+  body { margin: 18px; font-family: Arial, Helvetica, sans-serif; color: #1f2933; background: #f6f8fa; }
+  main, header { max-width: 1200px; }
+  header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
+  h1 { margin: 0; font-size: 28px; }
+  nav { display: flex; flex-wrap: wrap; gap: 6px; background: #e2e8f0; padding: 4px; border-radius: 8px; font-size: 13px; }
+  nav a { padding: 6px 14px; text-decoration: none; color: #475569; font-weight: 600; border-radius: 6px; }
+  nav a.active { background: #fff; color: #2364aa; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+  button, .button { display: inline-block; border: 1px solid #8a98a8; border-radius: 6px; background: #fff; color: #111827; padding: 8px 12px; font-size: 14px; text-decoration: none; cursor: pointer; }
+  .button.primary { border-color: #2364aa; background: #2364aa; color: #fff; }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  #status { margin: 12px 0; padding: 10px 12px; border: 1px solid #b9c3cf; border-radius: 6px; background: #fff; }
+  #status.warn { border-color: #d97706; background: #fffbeb; }
+  #status.error { border-color: #b42318; background: #fef3f2; }
+  .scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid #d1d5db; }
+  th, td { padding: 9px 12px; border-bottom: 1px solid #d7dee8; text-align: left; white-space: nowrap; }
+  td.actions { text-align: right; }
+  .rec { color: #b42318; font-weight: 600; }
+  #player { margin: 0 0 14px; }
+  #player video { display: block; width: 100%; max-height: 65vh; background: #000; border-radius: 6px; margin-bottom: 8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Flight Videos</h1>
+  <nav>
+    <a href="/webtools/CodebaseParams/index.html">Codebase Params</a>
+    <a href="/webtools/ParamViewer/index.html">CUAV (ArduPilot) Params</a>
+    <a href="/webtools/ServoConfig/index.html">Servo Config &amp; Test</a>
+    <a href="/webtools/FlightVideos/index.html" class="active">Flight Videos</a>
+    <a href="/webtools/LogFinder/index.html">Log Finder</a>
+    <a href="/webtools/index.html">All Tools</a>
+  </nav>
+</header>
+<main>
+  <button id="refresh" type="button">Refresh</button>
+  <div id="status" role="status">Loading videos...</div>
+  <div id="player" hidden>
+    <video controls></video>
+    <button id="close_player" type="button">Close player</button>
+  </div>
+  <div class="scroll">
+    <table id="table" hidden>
+      <thead><tr><th>Recorded</th><th>File</th><th>Size</th><th></th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id)
+const video = document.querySelector("#player video")
+
+function formatSize(bytes) {
+    if (bytes >= 1e9) return (bytes / 1e9).toFixed(2) + " GB"
+    if (bytes >= 1e6) return (bytes / 1e6).toFixed(1) + " MB"
+    return Math.ceil(bytes / 1e3) + " kB"
+}
+
+function setStatus(text, kind = "") {
+    $("status").textContent = text
+    $("status").className = kind
+}
+
+function closePlayer() {
+    video.pause()
+    video.removeAttribute("src")
+    video.load()
+    $("player").hidden = true
+}
+
+function play(item) {
+    video.src = item.url + "?play=1"
+    $("player").hidden = false
+    $("player").scrollIntoView({ block: "nearest" })
+    video.play().catch(() => {})
+}
+
+function actionButtons(item, armed) {
+    const cell = document.createElement("td")
+    cell.className = "actions"
+    if (item.recording) {
+        cell.innerHTML = '<span class="rec">Recording now</span>'
+        return cell
+    }
+    if (item.playable) {
+        const button = document.createElement("button")
+        button.type = "button"
+        button.textContent = "Play"
+        button.disabled = armed
+        button.onclick = () => play(item)
+        cell.append(button, " ")
+    }
+    const download = document.createElement(armed ? "button" : "a")
+    download.textContent = "Download"
+    if (armed) {
+        download.disabled = true
+    } else {
+        download.className = "button primary"
+        download.href = item.url
+        download.download = item.name
+    }
+    cell.append(download)
+    return cell
+}
+
+async function loadVideos() {
+    $("refresh").disabled = true
+    try {
+        const response = await fetch("/api/videos")
+        const data = await response.json()
+        if (!response.ok) throw new Error(data.error || "HTTP " + response.status)
+
+        const rows = data.videos.map(item => {
+            const row = document.createElement("tr")
+            for (const text of [new Date(item.started).toLocaleString(), item.name, formatSize(item.size)]) {
+                const cell = document.createElement("td")
+                cell.textContent = text
+                row.append(cell)
+            }
+            row.append(actionButtons(item, data.armed))
+            return row
+        })
+        document.querySelector("#table tbody").replaceChildren(...rows)
+        $("table").hidden = rows.length === 0
+
+        const total = data.videos.reduce((sum, item) => sum + item.size, 0)
+        if (data.armed) {
+            closePlayer()
+            setStatus("The drone is armed (or its state is unknown). Playing and downloading are available after disarm.", "warn")
+        } else if (rows.length === 0) {
+            setStatus("No videos yet. The drone records one each time it is armed.")
+        } else {
+            setStatus(`${rows.length} video${rows.length === 1 ? "" : "s"}, ${formatSize(total)} in total.`)
+        }
+    } catch (error) {
+        setStatus("Could not load videos: " + error.message, "error")
+    } finally {
+        $("refresh").disabled = false
+    }
+}
+
+video.addEventListener("error", () => {
+    if (video.hasAttribute("src")) setStatus("This browser cannot play the video. Download it instead.", "error")
+})
+$("refresh").onclick = loadVideos
+$("close_player").onclick = closePlayer
+loadVideos()
+</script>
+</body>
+</html>

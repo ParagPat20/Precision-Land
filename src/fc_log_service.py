@@ -4,12 +4,14 @@
 
 import json
 import os
+import re
 import socket
 import threading
 import time
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 import mimetypes
 import queue
 from pymavlink import mavutil
@@ -33,6 +35,35 @@ class FTPMasterWrapper:
 
 
 
+def flight_recordings_dir():
+    """Folder holding the armed-flight videos (<DDMMYYYY>/<drone>_<HHMMSS>.mp4). main.py records here."""
+    videos_dir = os.path.expanduser(os.environ.get("PL_VIDEOS_DIR", "~/Videos"))
+    return os.path.join(videos_dir, "Precision-Land")
+
+
+def parse_byte_range(header, size):
+    """Parse a single 'bytes=a-b' Range header into (start, end) inclusive.
+
+    None = no usable range (send the whole file). ValueError = range outside the file (416).
+    """
+    match = re.fullmatch(r"bytes=(\d*)-(\d*)", (header or "").strip())
+    if not match or match.groups() == ("", ""):
+        return None
+    first, last = match.groups()
+    if first == "":
+        length = int(last)
+        if length == 0 or size == 0:
+            raise ValueError("range not satisfiable")
+        return max(0, size - length), size - 1
+    start = int(first)
+    end = min(int(last), size - 1) if last else size - 1
+    if last and int(last) < start:
+        return None
+    if start >= size:
+        raise ValueError("range not satisfiable")
+    return start, end
+
+
 class FlightControllerLogService:
     # QGroundControl downloads DataFlash logs in 512 LOG_DATA bins per chunk.
     LOG_DATA_LEN = 90
@@ -40,6 +71,8 @@ class FlightControllerLogService:
     QGC_CHUNK_SIZE = LOG_DATA_LEN * QGC_CHUNK_BINS
     QGC_DATA_TIMEOUT_SEC = float(os.environ.get("JECH_FC_LOG_QGC_RETRY_SEC", "0.2"))  # 200ms silence timeout for low-latency Ethernet RTT
     LOG_DOWNLOAD_WALL_TIMEOUT_SEC = float(os.environ.get("JECH_FC_LOG_DOWNLOAD_TIMEOUT_SEC", "7200"))
+    VIDEO_EXTENSIONS = {".mp4", ".avi"}
+    VIDEO_CHUNK_SIZE = 256 * 1024
     PAUSE_TELEMETRY_DURING_DOWNLOAD = os.environ.get("JECH_FC_LOG_PAUSE_TELEMETRY", "1") != "0"
 
     def __init__(self, vehicle, cache_dir, web_root, host="0.0.0.0", port=8765, public_host=None):
@@ -47,6 +80,7 @@ class FlightControllerLogService:
         self.cache_dir = Path(cache_dir)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.web_root = Path(web_root)
+        self.recordings_dir = Path(flight_recordings_dir())
         self.host = host
         # Hostname/address to display in log messages (bind host may be resolved IP).
         self.public_host = public_host or host
@@ -460,7 +494,8 @@ class FlightControllerLogService:
         # Endpoints that move servos, change FC/companion state or start heavy MAVLink
         # traffic. They are refused while the vehicle is armed so nothing on the network
         # can drop the payload, rewrite parameters or restart the companion in flight.
-        armed_blocked_get = ("/api/logs/latest", "/api/fc-logs/download/")
+        # Videos are large: sending one in flight would crowd out the live stream and telemetry.
+        armed_blocked_get = ("/api/logs/latest", "/api/fc-logs/download/", "/videos/")
         armed_blocked_post = {
             "/api/params/write",
             "/api/servo-config",
@@ -607,6 +642,22 @@ class FlightControllerLogService:
                     self.end_headers()
                     with file_path.open("rb") as file_obj:
                         self.wfile.write(file_obj.read())
+                    return
+
+                if parsed.path == "/api/videos":
+                    try:
+                        self._send_json(service.list_videos())
+                    except Exception as error:
+                        self._send_json({"error": str(error)}, status=500)
+                    return
+
+                if parsed.path.startswith("/videos/"):
+                    try:
+                        file_path = service.resolve_video_path(unquote(parsed.path[len("/videos/"):]))
+                    except FileNotFoundError:
+                        self._send_json({"error": "Video not found"}, status=404)
+                        return
+                    self._send_video(file_path, inline="play" in parse_qs(parsed.query))
                     return
 
                 # Same as /logs/ but served inline (no forced download) — used by
@@ -827,6 +878,48 @@ class FlightControllerLogService:
                     self.send_header("Vary", "Origin")
                     self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
                     self.send_header("Access-Control-Allow-Headers", "Content-Type")
+
+            def _send_video(self, file_path, inline=False):
+                # Sent in chunks (a long flight does not fit in the Pi's memory) and with Range
+                # support, so browsers can seek and resume a download that the link dropped.
+                with file_path.open("rb") as file_obj:
+                    size = os.fstat(file_obj.fileno()).st_size
+                    try:
+                        byte_range = parse_byte_range(self.headers.get("Range"), size)
+                    except ValueError:
+                        self.send_response(416)
+                        self._cors()
+                        self.send_header("Content-Range", f"bytes */{size}")
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                    start, end = byte_range or (0, size - 1)
+                    remaining = end - start + 1
+                    self.send_response(206 if byte_range else 200)
+                    self._cors()
+                    self.send_header("Content-Type", mimetypes.guess_type(file_path.name)[0] or "application/octet-stream")
+                    self.send_header("Content-Length", str(remaining))
+                    self.send_header("Accept-Ranges", "bytes")
+                    self.send_header("Last-Modified", self.date_time_string(os.fstat(file_obj.fileno()).st_mtime))
+                    if byte_range:
+                        self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+                    disposition = "inline" if inline else "attachment"
+                    self.send_header("Content-Disposition", f'{disposition}; filename="{file_path.name}"')
+                    self.end_headers()
+                    file_obj.seek(start)
+                    try:
+                        while remaining > 0:
+                            if service.vehicle_is_armed():
+                                print(f"[LOG SERVICE] Video transfer stopped (vehicle armed): {file_path.name}")
+                                self.close_connection = True
+                                return
+                            chunk = file_obj.read(min(service.VIDEO_CHUNK_SIZE, remaining))
+                            if not chunk:
+                                return
+                            self.wfile.write(chunk)
+                            remaining -= len(chunk)
+                    except (BrokenPipeError, ConnectionError):
+                        return  # browser cancelled, or seeked in the player
 
             def _read_json_body(self):
                 length = int(self.headers.get("Content-Length", "0"))
@@ -1609,6 +1702,46 @@ class FlightControllerLogService:
         if not candidate.is_file():
             raise FileNotFoundError(relative_name)
         return candidate
+
+    def resolve_video_path(self, relative_name):
+        candidate = self._resolve_inside(self.recordings_dir, relative_name)
+        if not candidate.is_file() or candidate.suffix.lower() not in self.VIDEO_EXTENSIONS:
+            raise FileNotFoundError(relative_name)
+        return candidate
+
+    def list_videos(self):
+        """Armed-flight recordings, newest first."""
+        armed = self.vehicle_is_armed()
+        now = time.time()
+        videos = []
+        for file_path in self.recordings_dir.rglob("*"):
+            if file_path.suffix.lower() not in self.VIDEO_EXTENSIONS:
+                continue
+            try:
+                stat = file_path.stat()
+            except OSError:
+                continue
+            relative = file_path.relative_to(self.recordings_dir).as_posix()
+            # Start time comes from the path: <DDMMYYYY>/<drone>_<HHMMSS>[_partN].mp4
+            match = re.search(r"(\d{8})/.*_(\d{6})(?:_part\d+)?\.\w+$", relative)
+            started = None
+            if match:
+                try:
+                    started = datetime.strptime("".join(match.groups()), "%d%m%Y%H%M%S").isoformat()
+                except ValueError:
+                    pass
+            videos.append({
+                "name": file_path.name,
+                "path": relative,
+                "url": "/videos/" + quote(relative),
+                "size": stat.st_size,
+                "started": started or datetime.fromtimestamp(stat.st_mtime).isoformat(timespec="seconds"),
+                "playable": file_path.suffix.lower() == ".mp4",
+                # Still being written: armed now and touched in the last few seconds.
+                "recording": armed and now - stat.st_mtime < 10,
+            })
+        videos.sort(key=lambda item: (item["started"], item["name"]), reverse=True)
+        return {"videos": videos, "armed": armed}
 
     def resolve_web_asset(self, relative_name):
         relative_name = relative_name or "index.html"

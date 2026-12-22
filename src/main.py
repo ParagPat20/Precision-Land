@@ -98,7 +98,7 @@ from firebase_admin import credentials, db
 sys.path.append(path.dirname(path.dirname(path.abspath(__file__))))
 from opencv.lib_aruco_pose import *
 from led_controller import DroneLEDController, DroneAlarmController
-from fc_log_service import start_log_services
+from fc_log_service import flight_recordings_dir, start_log_services
 from core.mission_generator import DeliveryTemplate, LatLng
 from servo_controller import ServoController
 from rtsp_streamer import RTSPStreamer
@@ -1828,11 +1828,10 @@ if args.no_record:
     video_recorder = None
     print("[VIDEO] Automatic video recording is DISABLED by --no-record option.")
 else:
-    _videos_dir = os.path.expanduser(os.environ.get("PL_VIDEOS_DIR", "~/Videos"))
     # Copy the live stream (no second encoder). Swapped for ArmedVideoRecorder below if the
     # RTSP streamer cannot start.
     video_recorder = StreamCopyRecorder(
-        recordings_root_dir=os.path.join(_videos_dir, "Precision-Land"),
+        recordings_root_dir=flight_recordings_dir(),
         drone_id=DRONE_ID,
         rtsp_url=str(config_manager.get("RTSP_URL", "rtsp://127.0.0.1:8554/cam")),
     )
