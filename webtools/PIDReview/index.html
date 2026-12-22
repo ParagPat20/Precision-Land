@@ -11,8 +11,6 @@
 <script src='../modules/plotly.js/dist/plotly.min.js'></script>
 <script src="../theme/plots.js"></script>
 <script src='../modules/fft.js/dist/fft.js'></script>
-<script type="text/javascript" src="AutotuneModel.js"></script>
-<script type="text/javascript" src="AutotunePanel.js"></script>
 <script type="text/javascript" src="PIDReview.js"></script>
 <script type="text/javascript" src="../Libraries/Array_Math.js"></script>
 <script type="text/javascript" src="../Libraries/fft.js"></script>
@@ -115,46 +113,6 @@ This tool takes a .bin log with RATE or PID messages and shows the time and freq
 </td>
 </tr>
 </table>
-
-<section id="autotune_panel" class="autotune" hidden>
-    <h2 id="autotune_title">AUTOTUNE analysis</h2>
-    <p hidden><label for="autotune_log">Log to analyse</label> <select id="autotune_log" onchange="loading_call(() => autotune_panel.choose_log(+this.value))"></select></p>
-    <p id="autotune_verdict" class="verdict"></p>
-    <div id="autotune_body">
-        <div id="autotune_gains" class="scroll"></div>
-        <p class="hint">Worked out from this log, not flown. It holds only while the drone's weight, props, motors and ESCs are the same as in the log. Nothing here changes the drone.</p>
-
-        <div id="autotune_twitches">
-            <h3>How AUTOTUNE gets there</h3>
-            <p id="autotune_time"></p>
-            <div id="autotune_history" style="height:420px"></div>
-            <div class="stepper">
-                <button type="button" id="autotune_prev" onclick="autotune_panel.step(-1)">Previous</button>
-                <input type="range" id="autotune_slider" min="1" value="1" aria-label="Twitch" oninput="autotune_panel.show_twitch(this.value - 1)">
-                <button type="button" id="autotune_next" onclick="autotune_panel.step(1)">Next</button>
-            </div>
-            <p id="autotune_step" class="step" aria-live="polite"></p>
-            <p id="autotune_used"></p>
-            <div id="autotune_twitch" style="height:380px"></div>
-        </div>
-
-        <h3>Your drone, measured from this log</h3>
-        <dl id="autotune_drone"></dl>
-        <p class="equation">turn rate / output = strength · e<sup>−delay·s</sup> / ( s · (motor lag·s + 1) )</p>
-
-        <details>
-            <summary>The rules AUTOTUNE follows</summary>
-            <ol>
-                <li><b>Rate D up:</b> D rises 10% a twitch until the turn rate bounces back by more than AGGR.</li>
-                <li><b>Rate D down:</b> D falls 5% a twitch until the bounce-back is below AGGR.</li>
-                <li><b>Rate P up:</b> P rises 5% a twitch until the peak passes the target by half of AGGR. Then P and D drop by GMBK.</li>
-                <li><b>Angle P down, then up:</b> the same with a jump in angle. Then angle P drops by GMBK and AGGR.</li>
-            </ol>
-            <p>Four agreeing twitches end a stage. Rate I is set equal to P, or to a tenth of P for yaw. Yaw tunes its error filter in the place of D. The rules are those of ArduCopter 4.7.3.</p>
-            <p id="autotune_rules"></p>
-        </details>
-    </div>
-</section>
 
 <div id="logs_container"></div>
 

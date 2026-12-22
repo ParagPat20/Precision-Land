@@ -474,8 +474,6 @@ function re_calc() {
 
     redraw()
 
-    autotune_panel.update()
-
     const end = performance.now();
     console.log(`Re-calc took: ${end - start} ms`);
 }
@@ -1884,8 +1882,6 @@ async function load(log_file, file_name) {
 
     // Load params, split for any changes
     const PARM = log.get('PARM')
-    // Latest value of every parameter, for the AUTOTUNE panel
-    PID_log_messages.all_params = new Map(PARM.Name.map((name, i) => [name, PARM.Value[i]]))
     for (let i = 0; i < PID_log_messages.length; i++) {
         PID_log_messages[i].params = { prefix: null, sets: [] }
         for (const prefix of PID_log_messages[i].prefixes) {
@@ -2112,8 +2108,6 @@ function setup_axis() {
     // Plot
     redraw()
 
-    autotune_panel.update()
-
     // Refresh live tuning for this axis
     refresh_live_tuning()
 }
@@ -2133,7 +2127,6 @@ async function refresh_live_tuning() {
         
         const data = await response.json();
         live_param_cache = data.params;
-        autotune_panel.show_gains();
         
         const timestamp = new Date().toLocaleTimeString();
         statusDiv.innerText = `Connected (Updated: ${timestamp})`;
