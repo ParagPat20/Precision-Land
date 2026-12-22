@@ -142,11 +142,22 @@ site-nav { display: block; position: sticky; top: 0; z-index: 1000; }
 @media (hover: hover) and (pointer: fine) {
   .nav-links a:not([aria-current]):hover, .nav-themes button[aria-pressed="false"]:hover { background: rgb(255 255 255 / 0.12); }
 }
-@media (max-width: 720px) {
+/* Tighter first, then the links get their own row, so none are cut off. */
+@media (max-width: 1280px) {
+  .nav-links a { padding: 0 8px; font-size: 0.88rem; }
+  .nav-home { padding-right: 10px; }
+}
+@media (max-width: 1160px) {
   .nav { flex-wrap: wrap; }
   .nav-home { min-height: 44px; flex: 1; }
   .nav-links { order: 3; flex-basis: 100%; }
   .nav-links a { min-height: 44px; }
+}
+@media (max-width: 480px) {
+  .nav { padding: 0 4px; }
+  .nav-home { padding: 0 4px; gap: 6px; }
+  .nav-ip { padding-left: 4px; font-size: 0.82rem; }
+  .nav-themes { padding-left: 4px; gap: 0; }
 }
 
 /* ---------- Buttons and fields ---------- */
