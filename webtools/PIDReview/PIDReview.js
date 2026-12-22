@@ -183,6 +183,8 @@ function setup_plots(log_index, file_name) {
     // Update start and end time based on range
     document.getElementById("FlightData_" + log_index).on('plotly_relayout', function(data) {
 
+        const PID_log_messages = loaded_logs[log_index]
+
         function range_update(range) {
             document.getElementById("TimeStart").value = Math.floor(range[0])
             document.getElementById("TimeEnd").value = Math.ceil(range[1])
