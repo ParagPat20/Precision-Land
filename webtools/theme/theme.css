@@ -131,6 +131,7 @@ site-nav { display: block; position: sticky; top: 0; z-index: 1000; }
 .nav-links::-webkit-scrollbar { display: none; }
 .nav-links a { min-height: 48px; padding: 0 clamp(9px, 1vw, 16px); }
 .nav-links a[aria-current] { background: var(--inlay); color: #14201d; }
+.nav-ip { align-self: center; padding-left: 12px; font: 600 0.95rem/1 var(--display); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .nav-themes { display: flex; align-items: center; gap: 2px; padding-left: 10px; }
 .nav-themes button {
   display: grid; place-items: center; width: 36px; height: 36px; padding: 0;

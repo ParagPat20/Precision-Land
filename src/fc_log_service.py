@@ -537,9 +537,9 @@ class FlightControllerLogService:
                 if parsed.path.startswith(armed_blocked_get) and service.vehicle_is_armed():
                     self._refuse("Refused while the vehicle is armed", status=409)
                     return
-                if parsed.path == "/":
+                if parsed.path in ("/", "/webtools"):
                     self.send_response(302)
-                    self.send_header("Location", "/webtools/LogFinder/index.html?source=/api/logs&inventory=/api/fc-logs")
+                    self.send_header("Location", "/webtools/index.html")
                     self.end_headers()
                     return
 
@@ -560,6 +560,12 @@ class FlightControllerLogService:
 
                 if parsed.path == "/api/telemetry/battery":
                     self._send_json(service.battery_public_status())
+                    return
+
+                # The Pi's address on the network this browser came in on (Wi-Fi or radio),
+                # shown in the WebTools menu bar.
+                if parsed.path == "/api/address":
+                    self._send_json({"ip": self.connection.getsockname()[0]})
                     return
 
                 # Live summary for the WebTools main page.

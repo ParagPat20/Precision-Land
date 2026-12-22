@@ -54,6 +54,7 @@
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.500" stroke-linejoin="miter" aria-hidden="true"><path d="M12 3 21 21 12 15.500 3 21Z"/></svg>
                     Victoris</a>
                   <div class="nav-links">${links}<a href="${ROOT}index.html"${isHome ? ' aria-current="page"' : ""}>All Tools</a></div>
+                  <span class="nav-ip" title="Raspberry Pi IP address" hidden></span>
                   <div class="nav-themes" role="group" aria-label="Theme">${themes}</div>
                 </nav>`
             for (const button of this.querySelectorAll(".nav-themes button")) {
@@ -67,6 +68,13 @@
                 }
             }
             applyTheme()
+            // Stays hidden when the page is not served by the drone.
+            fetch("/api/address").then(reply => reply.ok ? reply.json() : null).then(data => {
+                if (!data?.ip) return
+                const label = this.querySelector(".nav-ip")
+                label.textContent = data.ip
+                label.hidden = false
+            }).catch(() => {})
             // On a phone the menu scrolls sideways: bring the current page's link into view.
             const strip = this.querySelector(".nav-links")
             const current = strip.querySelector("[aria-current]")
