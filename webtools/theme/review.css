@@ -96,3 +96,36 @@ div.plotly-notifier { visibility: hidden; }
 #dynamic-content-container fieldset { width: auto !important; max-width: none !important; height: 100% !important; box-sizing: border-box; }
 #dynamic-content-container form > fieldset { height: auto !important; }
 #dynamic-content-container label { white-space: normal; }
+
+/* Mathematical model panel in PID Review: large and high contrast, to be read outdoors */
+.model { margin: 24px 0; padding: 20px 24px; background: var(--surface); color: var(--text); border: 3px solid var(--accent); border-radius: 8px; }
+.model h2 { margin-top: 0; }
+.model p { max-width: 80ch; }
+.model .verdict { max-width: none; margin: 0 0 20px; padding: 14px 18px; border-left: 8px solid var(--good); background: var(--tint); font-size: 1.1rem; line-height: 1.5; }
+.model .verdict strong { display: block; font: 700 1.5rem/1.25 var(--display); }
+.model .verdict.warn { border-color: var(--warn); background: var(--warn-tint); }
+.model .verdict.bad { border-color: var(--bad); background: var(--bad-tint); }
+.model .equation { max-width: none; font: 700 1.5rem/1.6 var(--display); }
+.model .numbers { display: flex; flex-wrap: wrap; align-items: end; gap: 12px 28px; margin: 12px 0; }
+.model .numbers label > span { display: block; margin-top: 4px; }
+.model input[type="number"] { width: 6.5em; font: 700 1.25rem/1.2 var(--display); }
+.model .notice { padding: 10px 14px; border-left: 4px solid var(--warn); background: var(--warn-tint); }
+.model .hint { color: var(--muted); }
+.model .data tbody th { text-align: left; font-size: 1.1rem; }
+.model #model_gains td { font: 700 1.5rem/1.2 var(--display); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.model .data small { display: block; font: 400 0.85rem/1.4 var(--body); color: var(--muted); }
+.model .data td.pick { background: var(--tint); }
+.model .working td { font-size: 1.1rem; }
+.model span.good { color: var(--good); }
+.model span.warn { color: var(--warn); }
+.model span.bad { color: var(--bad); }
+@media (max-width: 640px) {
+  .model { padding: 16px 14px; }
+  .model .equation { font-size: 1.15rem; }
+  .model .data :is(th, td) { padding: 8px 6px; }
+  .model .data thead th { font-size: 0.8rem; vertical-align: bottom; }
+  .model .data tbody th { font-size: 0.95rem; }
+  .model #model_gains td { font-size: 1.1rem; }
+  .model #model_gains input { width: 4.6em; font-size: 1rem; }
+  .model .data small { font-size: 0.68rem; }
+}

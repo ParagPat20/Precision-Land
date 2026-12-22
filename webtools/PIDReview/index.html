@@ -11,6 +11,8 @@
 <script src='../modules/plotly.js/dist/plotly.min.js'></script>
 <script src="../theme/plots.js"></script>
 <script src='../modules/fft.js/dist/fft.js'></script>
+<script type="text/javascript" src="DroneModel.js"></script>
+<script type="text/javascript" src="ModelPanel.js"></script>
 <script type="text/javascript" src="PIDReview.js"></script>
 <script type="text/javascript" src="../Libraries/Array_Math.js"></script>
 <script type="text/javascript" src="../Libraries/fft.js"></script>
@@ -113,6 +115,40 @@ This tool takes a .bin log with RATE or PID messages and shows the time and freq
 </td>
 </tr>
 </table>
+
+<section id="model_panel" class="model" hidden>
+    <h2 id="model_title">Mathematical model</h2>
+    <p hidden><label for="model_log">Log to analyse</label> <select id="model_log" onchange="loading_call(() => model_panel.choose_log(+this.value))"></select></p>
+    <p id="model_verdict" class="verdict"></p>
+
+    <h3>The drone</h3>
+    <p id="model_equation" class="equation"></p>
+    <div class="numbers">
+        <label>Strength A <span><input type="number" id="model_A" min="0.5" step="any" onchange="model_panel.change_drone()"> rad/s²</span></label>
+        <label>Motor lag Tm <span><input type="number" id="model_Tm" min="1" step="any" onchange="model_panel.change_drone()"> ms</span></label>
+        <label>Delay d <span><input type="number" id="model_d" min="1" step="any" onchange="model_panel.change_drone()"> ms</span></label>
+        <button type="button" onclick="model_panel.reset_drone()">Reset</button>
+    </div>
+    <p id="model_source"></p>
+    <div id="model_compare_box">
+        <h3>Model against the flight</h3>
+        <p id="model_compare_note"></p>
+        <div id="model_compare" style="height:380px"></div>
+    </div>
+
+    <h3>Gains on this model</h3>
+    <div id="model_gains" class="scroll"></div>
+    <p class="hint">Calculated, not flown. Nothing here changes the drone.</p>
+
+    <h3>How the gains are calculated</h3>
+    <div class="scroll"><table class="data working"><tbody id="model_working"></tbody></table></div>
+
+    <h3>Response to a stick command</h3>
+    <div id="model_command" style="height:400px"></div>
+    <h3>Recovery from a gust</h3>
+    <p>A knock that suddenly turns the drone at 20°/s.</p>
+    <div id="model_gust" style="height:400px"></div>
+</section>
 
 <div id="logs_container"></div>
 

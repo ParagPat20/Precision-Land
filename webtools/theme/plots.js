@@ -90,13 +90,15 @@
         }
     })
 
-    const { newPlot, redraw } = Plotly
-    Plotly.newPlot = (plot, data, layout = {}, config) => {
+    const { newPlot, react, redraw } = Plotly
+    const themed = draw => (plot, data, layout = {}, config) => {
         dress(data, layout)
         plots.add(element(plot))
         observer.observe(element(plot))
-        return newPlot(plot, data, layout, config)
+        return draw(plot, data, layout, config)
     }
+    Plotly.newPlot = themed(newPlot)
+    Plotly.react = themed(react)
     Plotly.redraw = plot => {
         const { data, layout } = element(plot)
         if (layout) {
