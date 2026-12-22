@@ -1,0 +1,82 @@
+/* Log review tools (Filter Review, PID Review, MAGFit, Hardware Report). Load after theme.css. */
+
+.review h2 { margin: 40px 0 12px; }
+.review h3 { margin: 32px 0 10px; }
+.review h4 { margin: 18px 0 8px; font-family: var(--display); font-size: 1rem; }
+.review p { max-width: none; margin: 8px 0; }
+.review .intro p { max-width: 90ch; color: var(--muted); }
+
+/* The tools' controls are laid out with tables: let their cells wrap instead of overflowing. */
+.layout, .layout > tbody { display: block; }
+.layout { margin: 0 0 12px; }
+.layout > tbody > tr { display: flex; flex-wrap: wrap; gap: 12px; }
+.layout > tbody > tr > td { display: block; flex: 0 1 auto; min-width: 0; padding: 0; }
+.layout > tbody > tr > td.grow { flex: 1 1 300px; }
+.layout > tbody > tr > td:only-child { flex: 1 1 100%; }
+.layout > tbody > tr > td > fieldset { height: 100%; }
+
+.review fieldset {
+  min-width: 0;
+  margin: 0 0 10px;
+  padding: 6px 14px 12px;
+  border: var(--border) solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+}
+.review fieldset fieldset { background: var(--sunken); }
+.review fieldset fieldset fieldset { background: var(--surface); }
+.review legend { padding: 0 6px; font-weight: 600; }
+.review td > fieldset { margin: 0; }
+
+.review input:is([type="radio"], [type="checkbox"]) { accent-color: var(--accent); }
+.review input:disabled, .review input:disabled + label { opacity: 0.55; }
+.review input[type="number"] { min-height: 32px; padding: 3px 8px; }
+.review label { white-space: nowrap; }
+
+.review input[type="button"], .tippy-box input[type="button"], .review input[type="file"]::file-selector-button {
+  min-height: 36px;
+  padding: 6px 14px;
+  border: var(--border) solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text);
+  font: 600 0.93rem/1.2 var(--body);
+  cursor: pointer;
+  transition: transform 140ms var(--ease-out), background-color 140ms ease;
+}
+.review input[type="file"] { max-width: 100%; font: inherit; }
+.review input[type="file"]::file-selector-button { margin-right: 10px; }
+.review input[type="button"]:active:not(:disabled) { transform: scale(0.97); }
+.review input[type="button"]:disabled { cursor: not-allowed; }
+.review input#calculate, .review input#calculate_filters { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+@media (hover: hover) and (pointer: fine) {
+  .review input[type="button"]:hover:not(:disabled), .tippy-box input[type="button"]:hover { background: var(--sunken); border-color: var(--muted); }
+  .review input:is(#calculate, #calculate_filters):hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+}
+
+.tippy-box { font: 1rem/1.45 var(--body); }
+:root[data-theme="dark"] img[src$="question-circle.svg"] { filter: invert(0.85); }
+
+/* ---------- Plots (coloured by plots.js) ---------- */
+
+.review .js-plotly-plot { box-sizing: content-box; margin-bottom: 14px; border: var(--border) solid var(--line); border-radius: 4px; background: var(--surface); overflow: hidden; }
+div.plotly-notifier { visibility: hidden; }
+
+.log-panel { margin: 28px 0 0; border-top: 3px solid var(--accent); }
+.log-panel > h2 { margin-top: 18px; overflow-wrap: anywhere; }
+.log-panel > h3 { margin-top: 22px; }
+
+/* The tools separate controls with <br><br>; one line is enough here. */
+.review .layout br + br { display: none; }
+.review .layout input[type="number"], .review .layout input[type="button"] { margin: 2px 0; }
+
+#test_sets { overflow-x: auto; }
+#live_tuning .layout > tbody > tr { gap: 6px; }
+#live_tuning .layout > tbody > tr > td:first-child { width: 2em; }
+#comparison_and_suggestions_container { margin-bottom: 18px; }
+
+/* Label column beside a column of number fields */
+.layout td[style*="125px"] label { display: block; line-height: 36px; }
+.layout > tbody > tr > td[style*="125px"] { width: auto !important; }
+.layout td[style*="125px"] br { display: none; }
+.layout > tbody > tr > td[width="99%"] { flex: 1 1 30px; }

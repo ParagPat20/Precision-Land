@@ -1592,7 +1592,7 @@ function show_param_changes(param_changes) {
 
         // table formatting helper
         function set_cell_style(cell) {
-            cell.style.border = "1px solid #000"
+            cell.style.border = "1px solid var(--line)"
             cell.style.padding = "8px"
         }
 
@@ -2137,7 +2137,7 @@ function plot_data_rate(log) {
         div.appendChild(title)
 
         const plot = document.createElement("div")
-        plot.style = "width:800px; height:400px"
+        plot.style = "height:400px"
         div.appendChild(plot)
         return plot
     }
@@ -2490,7 +2490,7 @@ function plot_data_rate(log) {
                 // Add a note to make the limit less scary
                 const txt = "Limit is a very pessimistic worst case. It assumes max length frames and worst data. The best case is more than twice as many frames, the reality will be somewhere in between."
                 const para = document.createElement("p")
-                para.style = "width:600px"
+                para.style = "max-width:75ch"
                 para.appendChild(document.createTextNode(txt))
                 plot_div.parentElement.insertBefore(para, plot_div)
             }

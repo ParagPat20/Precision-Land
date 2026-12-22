@@ -376,7 +376,7 @@ function reset() {
         document.getElementById("BodeGyroInst" + i).disabled = true
 
         let fieldset = document.getElementById("Gyro" + i)
-        fieldset.style["border-color"] = "rgb(192, 192, 192)"
+        fieldset.style["border-color"] = "var(--line)"
         fieldset.firstElementChild.innerHTML = "Gyro " + (i+1)
 
     }
@@ -2498,7 +2498,7 @@ async function load(log_file) {
 
         // Add label to primary
         let fieldset = document.getElementById("Gyro" + primary_gyro)
-        fieldset.style["border-color"] = "rgb(0, 255, 0)"
+        fieldset.style["border-color"] = "var(--good)"
         fieldset.firstElementChild.innerHTML += " - Primary"
     }
 

@@ -598,7 +598,7 @@ function add_param_sets_inner(log_index) {
     table.appendChild(header)
 
     function set_cell_style(cell, color) {
-        cell.style.border = "1px solid #000"
+        cell.style.border = "1px solid var(--line)"
         cell.style.padding = "8px"
         if (color != null) {
             // add alpha, 40%
@@ -707,7 +707,7 @@ function add_param_sets_inner(log_index) {
         let actionsCell = document.createElement("td")
         set_cell_style(actionsCell, color)
         let pushBtn = document.createElement("button")
-        pushBtn.textContent = "\u21E8 Load to Live" // Right arrow
+        pushBtn.textContent = "Load to Live"
         pushBtn.title = "Copy these values to the Live Tuning panel"
         pushBtn.onclick = () => update_fc_from_set(i)
         actionsCell.appendChild(pushBtn)
@@ -1429,24 +1429,24 @@ var Spectrogram_arr = [];
 function create_log_dom(log_index, file_name) {
     let container = document.getElementById("logs_container");
     let html = `
-<div id="log_${log_index}_container" style="border: 2px solid #ccc; padding: 10px; margin-bottom: 20px;">
-   <h1 style="text-align:center; color: #333;">Log ${log_index+1}: ${file_name}</h1>
+<div id="log_${log_index}_container" class="log-panel">
+   <h2>Log ${log_index+1}: ${file_name}</h2>
    
-   <h2 style="text-align:center">Flight Data</h2>
-   <div id="FlightData_${log_index}" style="width:1200px;height:450px"></div>
+   <h3>Flight Data</h3>
+   <div id="FlightData_${log_index}" style="height:450px"></div>
 
-   <h2 style="text-align:center">Time domain</h2>
-   <div id="TimeInputs_${log_index}" style="width:1200px;height:450px"></div>
-   <div id="TimeOutputs_${log_index}" style="width:1200px;height:450px"></div>
+   <h3>Time domain</h3>
+   <div id="TimeInputs_${log_index}" style="height:450px"></div>
+   <div id="TimeOutputs_${log_index}" style="height:450px"></div>
 
-   <h2 style="text-align:center">Frequency domain</h2>
-   <div id="FFTPlot_${log_index}" style="width:1200px;height:450px"></div>
+   <h3>Frequency domain</h3>
+   <div id="FFTPlot_${log_index}" style="height:450px"></div>
 
-   <h2 style="text-align:center">Step Response</h2>
-   <div id="step_plot_${log_index}" style="width:1200px;height:450px"></div>
+   <h3>Step Response</h3>
+   <div id="step_plot_${log_index}" style="height:450px"></div>
 
-   <h2 style="text-align:center">PID Spectrogram</h2>
-   <div id="Spectrogram_${log_index}" style="width:1200px;height:450px"></div>
+   <h3>PID Spectrogram</h3>
+   <div id="Spectrogram_${log_index}" style="height:450px"></div>
 </div>
     `;
     let div = document.createElement('div');
@@ -1458,8 +1458,8 @@ function render_technical_suggestions() {
     let container = document.getElementById("comparison_and_suggestions_container");
     if (!container) return;
     
-    let html = "<h2 style='text-align:center;'>Technical Suggestions & Comparison</h2>";
-    html += "<div style='width:1200px; margin: 0 auto; padding: 20px; border: 2px solid #0056b3; border-radius: 8px; background-color: #f8f9fa;'>";
+    let html = "<h2>Technical suggestions and comparison</h2>";
+    html += "<div class='scroll'>";
     
     if (loaded_logs.length === 0) {
         html += "<p>No logs loaded.</p></div>";
@@ -1467,8 +1467,8 @@ function render_technical_suggestions() {
         return;
     }
 
-    html += "<table style='width:100%; border-collapse: collapse;' border='1'>";
-    html += "<tr style='background-color:#e9ecef'><th>Log</th><th>Overshoot (%)</th><th>Rise Time (ms)</th><th>Oscillation Peak (Hz)</th><th>Suggestions & Trends</th></tr>";
+    html += "<table class='data'>";
+    html += "<tr><th>Log</th><th>Overshoot (%)</th><th>Rise Time (ms)</th><th>Oscillation Peak (Hz)</th><th>Suggestions & Trends</th></tr>";
     
     let prev_overshoot = null;
     let prev_risetime = null;
@@ -1560,11 +1560,11 @@ function render_technical_suggestions() {
             suggestion += ` Resonance detected at ${peak_freq.toFixed(1)} Hz. Consider a notch filter or lowering D.`;
         }
         
-        html += `<tr><td style='padding:5px'>Log ${i+1}: ${loaded_logs[i].file_name || "Unknown"}</td>`;
-        html += `<td style='padding:5px'>${overshoot.toFixed(1)} %</td>`;
-        html += `<td style='padding:5px'>${risetime.toFixed(1)} ms</td>`;
-        html += `<td style='padding:5px'>${osc_str}</td>`;
-        html += `<td style='padding:5px'>${suggestion} ${trend_str}</td></tr>`;
+        html += `<tr><td>Log ${i+1}: ${loaded_logs[i].file_name || "Unknown"}</td>`;
+        html += `<td>${overshoot.toFixed(1)} %</td>`;
+        html += `<td>${risetime.toFixed(1)} ms</td>`;
+        html += `<td>${osc_str}</td>`;
+        html += `<td>${suggestion} ${trend_str}</td></tr>`;
     }
     html += "</table>";
     
@@ -1861,12 +1861,12 @@ async function refresh_live_tuning() {
         
         const timestamp = new Date().toLocaleTimeString();
         statusDiv.innerText = `Connected (Updated: ${timestamp})`;
-        statusDiv.style.color = "green";
+        statusDiv.style.color = "var(--good)";
         
         populate_live_tuning_inputs();
     } catch (err) {
         statusDiv.innerText = "Drone not reachable via RPi: " + err.message;
-        statusDiv.style.color = "#c00";
+        statusDiv.style.color = "var(--bad)";
     }
 }
 
@@ -1968,7 +1968,7 @@ function update_fc_from_set(setIndex) {
     fields.forEach(id => {
         const el = document.getElementById(id);
         el.style.transition = "background-color 0.5s";
-        el.style.backgroundColor = "#fff9c4";
+        el.style.backgroundColor = "var(--warn-tint)";
         setTimeout(() => el.style.backgroundColor = "", 1000);
     });
 }

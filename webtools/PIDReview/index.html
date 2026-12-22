@@ -2,9 +2,14 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ArduPilot PID Review</title>
 <link rel="icon" href="../images/AP_favicon.png">
+<link rel="stylesheet" href="../theme/theme.css">
+<link rel="stylesheet" href="../theme/review.css">
+<script src="../theme/theme.js"></script>
 <script src='../modules/plotly.js/dist/plotly.min.js'></script>
+<script src="../theme/plots.js"></script>
 <script src='../modules/fft.js/dist/fft.js'></script>
 <script type="text/javascript" src="PIDReview.js"></script>
 <script type="text/javascript" src="../Libraries/Array_Math.js"></script>
@@ -18,59 +23,48 @@
 <script src="../modules/build/tippyjs/dist/tippy-bundle.umd.min.js"></script>
 
 </head>
-<table style="width:1200px"><tr><td>
-    <a href="https://ardupilot.org"><img src="../images/ArduPilot.png"></a>
-</td><td>
-    <a href="https://github.com/ArduPilot/WebTools"><img src="../images/github-mark.png" style="width:60px"></a>
-    <br>
-    <a href="https://github.com/ArduPilot/WebTools"><img src="../images/GitHub_Logo.png" style="width:60px"></a>
-</td></tr></table>
-
-<table><tr><td style="width:1200px">
-<h1 style="text-align:center"><a href="" style="color: #000000; text-decoration:none;">ArduPilot PID Review Tool</a></h1>
-</td></tr></table>
-
 <body>
+<site-nav></site-nav>
+<main class="page review">
 
-<style>
-    div.plotly-notifier {
-        visibility: hidden;
-    }
-</style>
+<header class="page-head">
+  <h1>PID Review</h1>
+  <p>Check a PID tune from a .bin log, compare flights, and try new gains on the drone.</p>
+</header>
 
-<table>
+
+<table class="layout">
 <tr>
-<td style="width: 30px;"></td>
 <td>
-<fieldset style="width:1100px">
+<fieldset>
     <legend>Setup</legend>
-    <table>
+    <table class="layout">
         <td>
-            <fieldset style="width:200px;height:80px">
+            <fieldset>
                 <legend>FFT Settings</legend>
-                <table>
+                <table class="layout">
                     <td style="width: 125px;">
                         <label for="FFTWindow_size">Window size</label>
                     </td>
                     <td>
-                        <input id="FFTWindow_size" name="FFTWindow_size" type="number" min="1" step="1" value="512" onchange="fft_window_size_inc(event); clear_calculation()" style="width:50px"/>
+                        <input id="FFTWindow_size" name="FFTWindow_size" type="number" min="1" step="1" value="512" onchange="fft_window_size_inc(event); clear_calculation()" style="width:88px"/>
                     </td>
                 </table>
             </fieldset>
         </td>
         <td>
-            <fieldset style="width:200px;height:80px">
+            <fieldset>
                 <legend>Analysis time</legend>
                 <label for="TimeStart">Start (s)</label>
-                <input id="TimeStart" name="TimeStart" type="number" min="0" step="1" value="0" onchange="time_range_changed()" style="width:50px"/><br><br>
+                <input id="TimeStart" name="TimeStart" type="number" min="0" step="1" value="0" onchange="time_range_changed()" style="width:88px"/><br><br>
                 <label for="TimeEnd">End (s)</label>
-                <input id="TimeEnd" name="TimeEnd" type="number" min="0" step="1" value="0" onchange="time_range_changed()" style="width:50px"/>
+                <input id="TimeEnd" name="TimeEnd" type="number" min="0" step="1" value="0" onchange="time_range_changed()" style="width:88px"/>
             </fieldset>
         </td>
         <td>
-            <fieldset style="width:300px;height:80px">
+            <fieldset>
                 <legend>Axis</legend>
-                <table>
+                <table class="layout">
                     <td>
                         <input type="radio" id="type_RATE_R" name="Axis" onchange="loading_call(setup_axis)">
                         <label for="type_RATE_R">RATE Roll</label><br>
@@ -98,7 +92,6 @@
                 </table>
             </fieldset>
         </td>
-        <td style="width: 10px;"></td>
         <td>
             <input id="fileItem" type="file" accept=".bin" onchange="readFile(this)"><br><br>
             <input id="OpenIn" type="button" value="Open In" disabled>
@@ -113,14 +106,13 @@
 
 <div id="logs_container"></div>
 
-<table>
+<table class="layout">
     <tr>
-        <td style="width: 50px;"></td>
         <td>
-            <fieldset style="width:300px">
+            <fieldset>
                 <legend>PID</legend>
                 <p>
-                    <fieldset style="width:300px">
+                    <fieldset>
                         <legend ondblclick="update_hidden(this)">Inputs</legend>
                         <input type="checkbox" id="PIDX_Tar" onchange="update_hidden(this)">
                         <label for="PIDX_Tar">Target</label>
@@ -133,7 +125,7 @@
                     </fieldset>
                 </p>
                 <p>
-                    <fieldset style="width:300px">
+                    <fieldset>
                         <legend ondblclick="update_hidden(this)">Components</legend>
                         <input type="checkbox" id="PIDX_P" onchange="update_hidden(this)">
                         <label for="PIDX_P">P</label>
@@ -149,7 +141,7 @@
                     </fieldset>
                 </p>
                 <p>
-                    <fieldset style="width:300px">
+                    <fieldset>
                         <legend ondblclick="update_hidden(this)">Output</legend>
                         <input type="checkbox" id="PIDX_Out" onchange="update_hidden(this)">
                         <label for="PIDX_Out">PID + FF</label>
@@ -159,16 +151,16 @@
                 Frequency resolution: <label id="FFT_infoB"></label> Hz
              </fieldset>
         </td>
-        <td>
-            <fieldset style="width:600px; min-height:300px" id="test_sets">
+        <td class="grow">
+            <fieldset id="test_sets">
                 <legend>Tests</legend>
             </fieldset>
         </td>
         <td>
-            <fieldset style="width:250px; min-height:300px" id="live_tuning">
+            <fieldset id="live_tuning">
                 <legend>Live Tuning (on Drone)</legend>
-                <div id="live_tuning_status" style="font-size: 0.8em; margin-bottom: 8px; color: #666;">Not connected to RPi</div>
-                <table style="width: 100%">
+                <div id="live_tuning_status" style="font-size: 0.8em; margin-bottom: 8px; color: var(--muted);">Not connected to RPi</div>
+                <table class="layout">
                     <tr><td>P:</td><td><input type="number" id="live_p" step="0.001" style="width: 80px"></td></tr>
                     <tr><td>I:</td><td><input type="number" id="live_i" step="0.001" style="width: 80px"></td></tr>
                     <tr><td>D:</td><td><input type="number" id="live_d" step="0.0001" style="width: 80px"></td></tr>
@@ -176,12 +168,12 @@
                 </table>
                 <br>
                 <div style="text-align: center">
-                    <button id="live_read_btn" onclick="refresh_live_tuning()" style="padding: 5px 10px">Read from FC</button>
+                    <button id="live_read_btn" onclick="refresh_live_tuning()">Read from FC</button>
                     &nbsp;
-                    <button id="live_write_btn" onclick="write_live_tuning()" style="padding: 5px 10px; background-color: #ffebeb; border: 1px solid #c00;">Write to FC</button>
+                    <button id="live_write_btn" class="danger" onclick="write_live_tuning()">Write to FC</button>
                 </div>
                 <hr>
-                <div id="live_tuning_log" style="font-size: 0.8em; height: 100px; overflow-y: auto; background: #f9f9f9; padding: 5px; border: 1px inset #eee;"></div>
+                <div id="live_tuning_log" style="font-size: 0.8em; height: 100px; overflow-y: auto; background: var(--sunken); padding: 5px; border: 1px solid var(--line);"></div>
             </fieldset>
         </td>
     </tr>
@@ -189,10 +181,9 @@
 
 
 
-<table>
-    <td style="width: 250px;"></td>
+<table class="layout">
     <td>
-        <fieldset style="width:300px;height:40px">
+        <fieldset>
             <legend>Amplitude scale</legend>
             <input type="radio" id="ScaleLinear" name="Scale" onchange="redraw()">
             <label for="ScaleLinear">Linear</label>
@@ -203,7 +194,7 @@
         </fieldset>
     </td>
     <td>
-        <fieldset style="width:260px;height:40px">
+        <fieldset>
             <legend>Frequency scale</legend>
             <input type="radio" id="freq_ScaleLinear" name="feq_scale" onchange="redraw()" checked>
             <label for="freq_ScaleLinear">Linear</label>
@@ -220,10 +211,9 @@
 
 <div id="comparison_and_suggestions_container"></div>
 
-<table>
-    <td style="width: 375px;"></td>
+<table class="layout">
     <td>
-        <fieldset style="width:450px;height:40px">
+        <fieldset>
             <legend>PID component</legend>
             <input type="radio" id="Spec_Tar" name="Spec" onchange="redraw_Spectrogram()">
             <label for="Spec_Tar">Target</label>
@@ -252,7 +242,7 @@
     </td>
 </table>
 
-</body>
+</main>
 
 <script>
 
@@ -295,3 +285,5 @@
     init_loading_overlay()
 
 </script>
+</body>
+</html>
