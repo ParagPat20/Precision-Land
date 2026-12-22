@@ -24,8 +24,8 @@ function setup_plots() {
     const time_scale_label = "Time (s)"
 
     // Setup flight data plot
-    const flight_data_plot = ["Roll", "Pitch", "Throttle", "Altitude"]
-    const flight_data_unit = ["deg",  "deg",   "",         "m"]
+    const flight_data_plot = ["Roll", "Pitch", "Throttle", "Altitude", "Yaw"]
+    const flight_data_unit = ["deg",  "deg",   "",         "m",        "deg"]
     flight_data.data = []
     for (let i=0;i<flight_data_plot.length;i++) {
         let axi = "y"
@@ -41,7 +41,7 @@ function setup_plots() {
 
     flight_data.layout = {
         xaxis: { title: {text: time_scale_label },
-                 domain: [0.07, 0.93],
+                 domain: [0.13, 0.93],
                  type: "linear", 
                  zeroline: false, 
                  showline: true, 
@@ -52,18 +52,18 @@ function setup_plots() {
     }
 
     // Set axis to match line colors
-    const flight_data_axis_pos = [0, 0.06, 0.94, 1]
+    const flight_data_axis_pos = [0, 0.06, 0.94, 1, 0.12]
+    const flight_data_axis_side = ["left", "left", "right", "right", "left"]
     for (let i=0;i<flight_data_plot.length;i++) {
         let axi = "yaxis"
         if (i > 0) {
             axi += (i+1)
         }
-        const side = i < 2 ? "left" : "right"
         flight_data.layout[axi] = {title: { text: flight_data_plot[i] },
                                             zeroline: false,
                                             showline: true,
                                             mirror: true,
-                                            side: side,
+                                            side: flight_data_axis_side[i],
                                             position: flight_data_axis_pos[i],
                                             color: plot_default_color(i) }
         if (i > 0) {
@@ -760,7 +760,7 @@ function find_start_index(time) {
     const start_time = parseFloat(document.getElementById("TimeStart").value)
 
     var start_index = 0
-    for (j = 0; j<time.length; j++) {
+    for (let j = 0; j<time.length; j++) {
         // Move forward start index while time is less than start time
         if (time[j] < start_time) {
             start_index = j
@@ -774,7 +774,7 @@ function find_end_index(time) {
     const end_time = parseFloat(document.getElementById("TimeEnd").value)
 
     var end_index = 0
-    for (j = 0; j<time.length-1; j++) {
+    for (let j = 0; j<time.length-1; j++) {
         // Move forward end index while time is less than end time
         if (time[j] <= end_time) {
             end_index = j + 1
@@ -784,7 +784,40 @@ function find_end_index(time) {
 }
 
 // Run all calculation steps
+// Update the expected earth field from the location inputs, return false if there is no valid location
+function update_earth_field() {
+    const Lat = parseFloat(document.getElementById("Lat").value)
+    const Lng = parseFloat(document.getElementById("Lng").value)
+    if (isNaN(Lat) || isNaN(Lng)) {
+        return false
+    }
+    if ((earth_field != null) && (earth_field.Lat === Lat) && (earth_field.Lng === Lng)) {
+        // No change
+        return true
+    }
+
+    const field = expected_earth_field_lat_lon(Lat, Lng)
+    if (field == null) {
+        return false
+    }
+    console.log("EF: " + field.vector[0] + ", " + field.vector[1] + ", " + field.vector[2] + " at Lat: " + Lat + " Lng: " + Lng)
+
+    earth_field = field
+    earth_field.Lat = Lat
+    earth_field.Lng = Lng
+
+    // Expected body frame field must be re-calculated
+    source = null
+
+    return true
+}
+
 function calculate() {
+
+    if (!update_earth_field()) {
+        alert("Enter a valid latitude and longitude in the Location box")
+        return
+    }
 
     select_body_frame_attitude()
 
@@ -1116,10 +1149,10 @@ function get_body_frame_ef(quaternion) {
 
     const len = quaternion.q1.length
 
-    ret = { x: new Array(len), y: new Array(len), z: new Array(len) }
+    let ret = { x: new Array(len), y: new Array(len), z: new Array(len) }
 
     let q = new Quaternion()
-    for (i = 0; i < len; i++) {
+    for (let i = 0; i < len; i++) {
 
         // Invert and load into helper
         q.q1 =  quaternion.q1[i]
@@ -1244,6 +1277,17 @@ function select_body_frame_attitude() {
 
         // Yaw estimate from existing calibration
         MAG_Data[i].orig.yaw = get_yaw(MAG_Data[i].orig, MAG_Data[i].quaternion)
+    }
+}
+
+// Solve Ax = B, returns null if there is no unique solution
+// This happens if the data does not vary enough, for example a compass that logs the same value every time
+function solve(A, B) {
+    try {
+        return mlMatrix.solve(A, B)
+    } catch (e) {
+        console.warn("MAGFit: fit failed: " + e.message)
+        return null
     }
 }
 
@@ -1503,18 +1547,26 @@ function fit() {
                 }
             }
 
-            // Solve
-            let params = mlMatrix.solve(A, B2)
-
-            // Extract params
-            let offsets = [ params.get(0,0), params.get(1,0), params.get(2,0) ]
-
+            // Params carried between the fits
+            let offsets
             let motor
-            if (fit_mot) {
-                motor = [params.get(3,0), params.get(4,0), params.get(5,0)]
-            }
+            let scale
 
-            Object.assign(fit.offsets, evaluate_fit({offsets, motor, fit_type: fit.type }))
+            // Solve
+            let params = solve(A, B2)
+            if (params == null) {
+                fit.offsets.valid = false
+            } else {
+
+                // Extract params
+                offsets = [ params.get(0,0), params.get(1,0), params.get(2,0) ]
+
+                if (fit_mot) {
+                    motor = [params.get(3,0), params.get(4,0), params.get(5,0)]
+                }
+
+                Object.assign(fit.offsets, evaluate_fit({offsets, motor, fit_type: fit.type }))
+            }
 
 
             // Just fitting offsets and scale, possibly with motor correction
@@ -1534,18 +1586,22 @@ function fit() {
             }
 
             // Solve
-            params = mlMatrix.solve(A, B)
+            params = solve(A, B)
+            if (params == null) {
+                fit.scale.valid = false
+            } else {
 
-            // Extract params
-            let scale = params.get(3,0)
+                // Extract params
+                scale = params.get(3,0)
 
-            // Remove scale from offsets
-            offsets = array_scale([ params.get(0,0), params.get(1,0), params.get(2,0) ], 1 / scale)
+                // Remove scale from offsets
+                offsets = array_scale([ params.get(0,0), params.get(1,0), params.get(2,0) ], 1 / scale)
 
-            if (fit_mot) {
-                motor = [params.get(4,0), params.get(5,0), params.get(6,0)]
+                if (fit_mot) {
+                    motor = [params.get(4,0), params.get(5,0), params.get(6,0)]
+                }
+                Object.assign(fit.scale, evaluate_fit({offsets, scale, motor, fit_type: fit.type }))
             }
-            Object.assign(fit.scale, evaluate_fit({offsets, scale, motor, fit_type: fit.type }))
 
             // Fitting offsets and iron matrix, possibly with motor correction
 
@@ -1565,37 +1621,44 @@ function fit() {
             }
 
             // Solve
-            params = mlMatrix.solve(A, B)
+            params = solve(A, B)
+            if (params == null) {
+                fit.iron.valid = false
+            } else {
 
-            // Extract params
-            let diagonals =     [ params.get(3,0), params.get(4,0), params.get(5,0) ]
-            let off_diagonals = [ params.get(6,0), params.get(7,0), params.get(8,0) ]
+                // Extract params
+                let diagonals =     [ params.get(3,0), params.get(4,0), params.get(5,0) ]
+                let off_diagonals = [ params.get(6,0), params.get(7,0), params.get(8,0) ]
 
-            // Remove iron correction from offsets
-            const iron = new mlMatrix.Matrix([
-                [diagonals[0],     off_diagonals[0], off_diagonals[1]],
-                [off_diagonals[0], diagonals[1],     off_diagonals[2]], 
-                [off_diagonals[1], off_diagonals[2], diagonals[2]]
-            ])
-            const uncorrected_offsets = new mlMatrix.Matrix([[params.get(0,0), params.get(1,0), params.get(2,0)]])
-            offsets = Array.from(uncorrected_offsets.mmul(mlMatrix.inverse(iron)).data[0])
+                // Remove iron correction from offsets
+                const iron = new mlMatrix.Matrix([
+                    [diagonals[0],     off_diagonals[0], off_diagonals[1]],
+                    [off_diagonals[0], diagonals[1],     off_diagonals[2]], 
+                    [off_diagonals[1], off_diagonals[2], diagonals[2]]
+                ])
+                const uncorrected_offsets = new mlMatrix.Matrix([[params.get(0,0), params.get(1,0), params.get(2,0)]])
+                offsets = Array.from(uncorrected_offsets.mmul(mlMatrix.inverse(iron)).data[0])
 
-            // Normalize iron matrix into scale param
-            scale = array_mean(diagonals)
-            diagonals = array_scale(diagonals, 1 / scale)
-            off_diagonals = array_scale(off_diagonals, 1 / scale)
+                // Normalize iron matrix into scale param
+                scale = array_mean(diagonals)
+                diagonals = array_scale(diagonals, 1 / scale)
+                off_diagonals = array_scale(off_diagonals, 1 / scale)
 
-            if (fit_mot) {
-                motor = [params.get(9,0), params.get(10,0), params.get(11,0)]
+                if (fit_mot) {
+                    motor = [params.get(9,0), params.get(10,0), params.get(11,0)]
+                }
+
+                Object.assign(fit.iron, evaluate_fit({offsets, scale, diagonals, off_diagonals, motor, fit_type: fit.type}))
             }
 
-            Object.assign(fit.iron, evaluate_fit({offsets, scale, diagonals, off_diagonals, motor, fit_type: fit.type}))
-
-            // Disable selection of invalid fits
+            // Disable and deselect invalid fits
             // select the first valid none motor fit by default
             let show_fit
             for (const key of Object.keys(fit_types)) {
                 fit[key].show.disabled = !fit[key].valid
+                if (!fit[key].valid) {
+                    fit[key].show.checked = false
+                }
                 if (fit[key].valid && (show_fit == null)) {
                     show_fit = fit[key].show
                 }
@@ -1622,7 +1685,7 @@ function calc_error(A, B) {
     return ret
 }
 
-function extractLatLon(log) {
+function extractLatLon(log, get_param) {
   var Lat, Lng
   if (("ORGN" in log.messageTypes) && ("instances" in log.messageTypes.ORGN) && (0 in log.messageTypes.ORGN.instances)) {
     const ORGN = log.get_instance("ORGN", 0)
@@ -1636,6 +1699,12 @@ function extractLatLon(log) {
     Lat = POS.Lat[POS.Lat.length-1] * 10**-7
     Lng = POS.Lng[POS.Lng.length-1] * 10**-7
     return [Lat, Lng]
+  }
+  // Recorded origin params, zero if not set
+  const origin_lat = get_param("AHRS_ORIGIN_LAT")
+  const origin_lng = get_param("AHRS_ORIGIN_LON")
+  if ((origin_lat != null) && (origin_lng != null) && ((origin_lat != 0) || (origin_lng != 0))) {
+    return [origin_lat, origin_lng]
   }
   return [Lat, Lng]
 }
@@ -1709,11 +1778,28 @@ async function load(log_file) {
 
         flight_data.data[1].x = ATT_time
         flight_data.data[1].y = log.get("ATT", "Pitch")
+
+        // Break the yaw line where it wraps between 0 and 360 to avoid vertical lines
+        const ATT_yaw = log.get("ATT", "Yaw")
+        let yaw_time = []
+        let yaw = []
+        for (let i = 0; i < ATT_yaw.length; i++) {
+            if ((i > 0) && (Math.abs(ATT_yaw[i] - ATT_yaw[i-1]) > 180)) {
+                yaw_time.push(null)
+                yaw.push(null)
+            }
+            yaw_time.push(ATT_time[i])
+            yaw.push(ATT_yaw[i])
+        }
+        flight_data.data[4].x = yaw_time
+        flight_data.data[4].y = yaw
     } else {
         flight_data.data[0].x = null
         flight_data.data[0].y = null
         flight_data.data[1].x = null
         flight_data.data[1].y = null
+        flight_data.data[4].x = null
+        flight_data.data[4].y = null
     }
 
     if ("RATE" in log.messageTypes) {
@@ -1918,13 +2004,11 @@ async function load(log_file) {
     // Assume constant earth field
     // Use origin msg
     // Use last EKF origin for earth field
-    var [Lat, Lng] = extractLatLon(log)
-    earth_field = expected_earth_field_lat_lon(Lat, Lng)
-    if (earth_field == null) {
-        alert("Could not get earth field for Lat: " + Lat + " Lng: " + Lng)
-        return
-    }
-    console.log("EF: " + earth_field.vector[0] + ", " + earth_field.vector[1] + ", " + earth_field.vector[2] + " at Lat: " + Lat + " Lng: " + Lng)
+    // If there is no location in the log it can be entered manually
+    var [Lat, Lng] = extractLatLon(log, get_param)
+    earth_field = null
+    document.getElementById("Lat").value = (Lat != null) ? Lat : ""
+    document.getElementById("Lng").value = (Lng != null) ? Lng : ""
 
     // Workout which attitude source to use, Note that this is not clever enough to deal with primary changing in flight
     const EKF_TYPE = get_param("AHRS_EKF_TYPE")
@@ -2048,7 +2132,7 @@ async function load(log_file) {
                 }
                 const name =  "Battery " + (i+1) + " current"
                 MAG_Data[j].fits.push({
-                    value: linear_interp(value, time, MAG_Data[i].time),
+                    value: linear_interp(value, time, MAG_Data[j].time),
                     type: 2,
                     name: name,
                     tip: { text: "Calibrations with motor compensation from " + name + ". Ensure battery monitor is calibrated and functioning correctly."},
@@ -2191,6 +2275,12 @@ async function load(log_file) {
 
             cal_fieldset.appendChild(fieldset)
         }
+    }
+
+    if (!update_earth_field()) {
+        alert("No location found in log, enter latitude and longitude in the Location box then click Calculate")
+        set_need_calc(true)
+        return
     }
 
     calculate()

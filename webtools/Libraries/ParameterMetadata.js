@@ -188,13 +188,18 @@ async function load_param_inputs(param_doc, param_names) {
                 }
             }
 
+            let columns = 3
+            if ("bitmaskColumns" in param.dataset) {
+                columns = parseInt(param.dataset.bitmaskColumns)
+            }
+
             paragraph.appendChild(document.createElement('br'))
-            let bit_count = 0
+            let bit_count = 1
             for (const [bit, desc] of Object.entries(metadata.Bitmask)) {
-                if (bit_count > 2) {
+                if (bit_count > columns) {
                     // New line after 3 items
                     paragraph.appendChild(document.createElement('br'))
-                    bit_count = 0
+                    bit_count = 1
                 }
                 bit_count++
 
@@ -265,7 +270,7 @@ async function load_param_inputs(param_doc, param_names) {
         }
 
 
-        for (param of param_names) {
+        for (let param of param_names) {
             let metadata = recursive_search(data, param)
             if (metadata == null) {
                 console.log(`No metadata for ${param}`)
@@ -276,7 +281,7 @@ async function load_param_inputs(param_doc, param_names) {
 
     }
 
-    fetch(param_doc)
+    return fetch(param_doc)
         .then((res) => {
         return res.json();
     }).then((data) => load(data));

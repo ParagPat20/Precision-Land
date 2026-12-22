@@ -80,3 +80,6 @@ div.plotly-notifier { visibility: hidden; }
 .layout > tbody > tr > td[style*="125px"] { width: auto !important; }
 .layout td[style*="125px"] br { display: none; }
 .layout > tbody > tr > td[width="99%"] { flex: 1 1 30px; }
+
+/* Keep "Load to Live" in reach when the test table scrolls */
+#test_sets th:last-child, #test_sets td:last-child { position: sticky; right: -14px; background: var(--surface) !important; }

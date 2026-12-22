@@ -146,15 +146,18 @@ function MultiNotch(attenuation_dB, bandwidth_hz, harmonic, min_freq_fun, num, c
     this.notches = []
     this.notches.push(new NotchFilter(attenuation_dB, bw_scaled, harmonic, min_freq_fun, 1.0 - notch_spread))
     this.notches.push(new NotchFilter(attenuation_dB, bw_scaled, harmonic, min_freq_fun, 1.0 + notch_spread))
-    if (num == 3) {
+    if (num >= 3) {
         this.notches.push(new NotchFilter(attenuation_dB, bw_scaled, harmonic, min_freq_fun, 1.0))
+    }
+    if (num == 5) {
+        this.notches.push(new NotchFilter(attenuation_dB, bw_scaled, harmonic, min_freq_fun, 1.0 - (2.0 * notch_spread)))
+        this.notches.push(new NotchFilter(attenuation_dB, bw_scaled, harmonic, min_freq_fun, 1.0 + (2.0 * notch_spread)))
     }
 
     this.transfer = function(Hn, Hd, center, sample_freq, Z1, Z2) {
-        this.notches[0].transfer(Hn, Hd, center, sample_freq, Z1, Z2)
-        this.notches[1].transfer(Hn, Hd, center, sample_freq, Z1, Z2)
-        if (this.notches.length == 3) {
-            this.notches[2].transfer(Hn, Hd, center, sample_freq, Z1, Z2)
+        const len = this.notches.length
+        for (let i = 0; i<len; i++) {
+            this.notches[i].transfer(Hn, Hd, center, sample_freq, Z1, Z2)
         }
     }
 
@@ -178,7 +181,7 @@ function HarmonicNotchFilter(params) {
         }
     }
 
-    if (this.tracking == null) {
+    if ((this.tracking == null) && (this.params.enable > 0)) {
         alert("Unsupported notch mode " + this.params.mode)
     }
 
@@ -200,11 +203,26 @@ function HarmonicNotchFilter(params) {
         return this
     }
 
+    const filter_version = get_filter_version()
+
+    const quintuple = (this.params.options & 64) != 0
     const triple = (this.params.options & 16) != 0
     const double = (this.params.options & 1) != 0
-    const single = !double && !triple
 
-    const filter_V1 = get_filter_version() == 1
+    let num_composite_notches = 1
+    if (double) {
+        num_composite_notches = 2
+    } else if (triple) {
+        num_composite_notches = 3
+    } else if (quintuple) {
+        if (filter_version < 4) {
+            alert("Quintuple notch only supported with filter version 4 or later")
+        } else {
+            num_composite_notches = 5
+        }
+    }
+
+    const filter_V1 = filter_version == 1
     const treat_low_freq_as_min = (this.params.options & 32) != 0
 
     this.get_min_freq = function(harmonic) {
@@ -222,10 +240,10 @@ function HarmonicNotchFilter(params) {
     for (var n=0; n<max_num_harmonics; n++) {
         if (this.params.harmonics & (1<<n)) {
             const harmonic = n + 1
-            if (single) {
+            if (num_composite_notches == 1) {
                 this.notches.push(new NotchFilter(this.params.attenuation, this.params.bandwidth * harmonic, harmonic, (h) => { return this.get_min_freq(h) }, 1.0))
             } else {
-                this.notches.push(new MultiNotch(this.params.attenuation, this.params.bandwidth, harmonic, (h) => { return this.get_min_freq(h) }, double ? 2 : 3, this.params.freq))
+                this.notches.push(new MultiNotch(this.params.attenuation, this.params.bandwidth, harmonic, (h) => { return this.get_min_freq(h) }, num_composite_notches, this.params.freq))
             }
         }
     }
@@ -254,6 +272,62 @@ function HarmonicNotchFilter(params) {
     }
 
     return this
+}
+
+// Show how much of the analysis time is used for raw data, highlight if a lot is lost
+function update_usable_data() {
+    for (let i = 0; i < 3; i++) {
+        let usable = null
+        if (Gyro_batch.type == "raw") {
+            for (let j = 0; j < Gyro_batch.length; j++) {
+                if ((Gyro_batch[j] == null) || (Gyro_batch[j].sensor_num != i) || (Gyro_batch[j].FFT == null)) {
+                    continue
+                }
+                const fraction = get_usable_fraction(Gyro_batch[j].FFT)
+                if ((fraction != null) && ((usable == null) || (fraction < usable))) {
+                    usable = fraction
+                }
+            }
+        }
+        // Only shown when there is a value
+        document.getElementById("Gyro" + i + "_usable_line").style.display = (usable == null) ? "none" : ""
+        const percent = Math.round((usable ?? 0) * 100)
+        let label = document.getElementById("Gyro" + i + "_usable")
+        label.style.color = ((usable != null) && (percent < usable_data_warn_fraction * 100)) ? "var(--bad)" : ""
+        label.textContent = "Usable data: " + percent + "% of analysis time"
+    }
+}
+
+// Fraction of the analysis time covered by the FFT windows used. Data is lost where it is missing from the
+// log, and at the end of each continuous section where there is not enough left for another whole window,
+// so this depends on the window size.
+const usable_data_warn_fraction = 0.9
+function get_usable_fraction(FFT) {
+    // Clip to the time covered by all IMUs, so an IMU that starts late or stops early counts as lost data
+    const start = Math.max(parseFloat(document.getElementById("TimeStart").value), Gyro_batch.start_time)
+    const end = Math.min(parseFloat(document.getElementById("TimeEnd").value), Gyro_batch.end_time)
+    if (!(end > start)) {
+        return null
+    }
+    if (FFT.time.length == 0) {
+        return 0
+    }
+
+    // Windows are in time order and overlap, count the time covered by any window once
+    const half_window = FFT.window_size / FFT.average_sample_rate / 2
+    let covered = 0
+    let covered_to = start
+    const start_index = find_start_index(FFT.time)
+    const end_index = find_end_index(FFT.time)
+    for (let j = start_index; j <= end_index; j++) {
+        const window_start = Math.max(FFT.time[j] - half_window, covered_to)
+        const window_end = Math.min(FFT.time[j] + half_window, end)
+        if (window_end > window_start) {
+            covered += window_end - window_start
+            covered_to = window_end
+        }
+    }
+    return covered / (end - start)
 }
 
 function run_batch_fft(data_set) {
@@ -353,9 +427,11 @@ function reset() {
     document.getElementById("FFTWindow_size").disabled = true
     document.getElementById("TimeStart").disabled = true
     document.getElementById("TimeEnd").disabled = true
-    document.getElementById("filter_version_1").disabled = true
+
+    for (const version of supported_filter_versions) {
+        document.getElementById("filter_version_" + version).disabled = true
+    }
     document.getElementById("filter_version_1").checked = true
-    document.getElementById("filter_version_2").disabled = true
     document.getElementById("calculate").disabled = true
     document.getElementById("calculate_filters").disabled = true
     document.getElementById("OpenFilterTool").disabled = true
@@ -374,6 +450,7 @@ function reset() {
         }
         document.getElementById("SpecGyroInst" + i).disabled = true
         document.getElementById("BodeGyroInst" + i).disabled = true
+        document.getElementById("Gyro" + i + "_usable_line").style.display = "none"
 
         let fieldset = document.getElementById("Gyro" + i)
         fieldset.style["border-color"] = "var(--line)"
@@ -399,7 +476,7 @@ function reset() {
     parameter_set_disable("SCHED_LOOP_RATE", true)
     const notch_params = get_HNotch_param_names()
     for (let i = 0; i < notch_params.length; i++) {
-        for (param of Object.values(notch_params[i])) {
+        for (let param of Object.values(notch_params[i])) {
             parameter_set_disable(param, true)
         }
     }
@@ -423,7 +500,7 @@ function reset() {
     }
 
     // Reset FFT plot notch selection
-    for (let i = 0; i < 2; i++) {
+    for (let i = 0; i < num_notches; i++) {
         let check = document.getElementById("Notch" + (i+1) + "Show")
         check.disabled = true
         check.checked = false
@@ -433,7 +510,7 @@ function reset() {
         check.checked = true
     }
 
-    check = document.getElementById("SpecNotchShowLogged")
+    let check = document.getElementById("SpecNotchShowLogged")
     check.disabled = true
     check.checked = false
 
@@ -448,13 +525,21 @@ function reset() {
     const HNotch_params = get_HNotch_param_names()
     for (let i = 0; i < HNotch_params.length; i++) {
         for (const param of Object.values(HNotch_params[i])) {
+            let found = false
             for (const default_val of defaults) {
                 if (param.endsWith(default_val.name)) {
                     parameter_set_value(param, default_val.value)
+                    found = true
+                    break
                 }
+            }
+            if (!found) {
+                parameter_set_value(param, 0)
             }
         }
     }
+
+    have_INS_RAW_LOG_OPT = false;
 
 }
 
@@ -464,6 +549,8 @@ var fft_plot = {}
 var Bode = {}
 var flight_data = {}
 const max_num_harmonics = 16
+const num_notches = 4
+const notch_dash = ["solid", "dot", "dash", "dashdot"]
 function setup_plots() {
 
     const time_scale_label = "Time (s)"
@@ -582,9 +669,9 @@ function setup_plots() {
     }
 
     // Add tracking lines
-    // Two harmonic notch filters each with upto 8 harmonics
-    for (let i=0;i<2;i++) {
-        let dash = (i == 0) ? "solid" : "dot"
+    // Harmonic notch filters each with upto 16 harmonics
+    for (let i=0;i<num_notches;i++) {
+        let dash = notch_dash[i]
         for (let j=0;j<max_num_harmonics;j++) {
             // Mean line
             fft_plot.layout.shapes.push({
@@ -610,7 +697,7 @@ function setup_plots() {
         }
     }
 
-    var plot = document.getElementById("FFTPlot")
+    plot = document.getElementById("FFTPlot")
     Plotly.purge(plot)
     Plotly.newPlot(plot, fft_plot.data, fft_plot.layout, {displaylogo: false})
 
@@ -664,10 +751,10 @@ function setup_plots() {
     }]
 
     // Add tracking lines
-    // Two harmonic notch filters each with upto 16 harmonics
-    for (let i=0;i<2;i++) {
+    // Harmonic notch filters each with upto 16 harmonics
+    for (let i=0;i<num_notches;i++) {
         let Group_name = "Notch " + (i+1)
-        let dash = (i == 0) ? "solid" : "dot"
+        let dash = notch_dash[i]
         for (let j=0;j<max_num_harmonics;j++) {
             let name = (j == 0) ? "Fundamental" : "Harmonic " + (j+1)
             Spectrogram.data.push({
@@ -684,9 +771,9 @@ function setup_plots() {
     }
 
     // Logged notch tacking
-    for (let i=0;i<2;i++) {
+    for (let i=0;i<num_notches;i++) {
         let Group_name = "Logged Notch " + (i+1)
-        let dash = (i == 0) ? "solid" : "dot"
+        let dash = notch_dash[i]
         for (let j=0;j<max_num_harmonics;j++) {
             let name = (j == 0) ? "Fundamental" : "Harmonic " + (j+1)
             Spectrogram.data.push({
@@ -696,7 +783,7 @@ function setup_plots() {
                 visible: false,
                 name: name,
                 meta: Group_name + "<br>" + name,
-                legendgroup: i+2,
+                legendgroup: i+num_notches,
                 legendgrouptitle: { text: "" }
             })
         }
@@ -735,11 +822,15 @@ function re_calc() {
 
     calculate()
 
+    update_usable_data()
+
     load_filters()
 
     calculate_transfer_function()
 
     redraw()
+
+    update_hidden_params()
 
     const end = performance.now()
     console.log(`Re-calc took: ${end - start} ms`)
@@ -1002,7 +1093,7 @@ function find_start_index(time) {
     const start_time = parseFloat(document.getElementById("TimeStart").value)
 
     var start_index = 0
-    for (j = 0; j<time.length; j++) {
+    for (let j = 0; j<time.length; j++) {
         // Move forward start index while time is less than start time
         if (time[j] < start_time) {
             start_index = j
@@ -1016,7 +1107,7 @@ function find_end_index(time) {
     const end_time = parseFloat(document.getElementById("TimeEnd").value)
 
     var end_index = 0
-    for (j = 0; j<time.length-1; j++) {
+    for (let j = 0; j<time.length-1; j++) {
         // Move forward end index while time is less than end time
         if (time[j] <= end_time) {
             end_index = j + 1
@@ -1310,9 +1401,9 @@ function redraw_post_estimate_and_bode() {
         let alias = get_alias_obj(Gyro_batch[i].FFT)
 
         // Get indexes for the lines to be plotted
-        X_plot_index = get_FFT_data_index(Gyro_batch[i].sensor_num, 2, 0)
-        Y_plot_index = get_FFT_data_index(Gyro_batch[i].sensor_num, 2, 1)
-        Z_plot_index = get_FFT_data_index(Gyro_batch[i].sensor_num, 2, 2)
+        let X_plot_index = get_FFT_data_index(Gyro_batch[i].sensor_num, 2, 0)
+        let Y_plot_index = get_FFT_data_index(Gyro_batch[i].sensor_num, 2, 1)
+        let Z_plot_index = get_FFT_data_index(Gyro_batch[i].sensor_num, 2, 2)
 
         // Apply aliasing and selected scale, set to y axis
         fft_plot.data[X_plot_index].y = amplitude_scale.scale(alias.apply_amp(corrected_x))
@@ -1530,7 +1621,7 @@ function redraw_Spectrogram() {
     const num_bins = Spectrogram.data[0].y.length
     Spectrogram.data[0].z = new Array(len)
     let index = 0
-    for (j = 0; j<len; j++) {
+    for (let j = 0; j<len; j++) {
         if (skip_flag[j] == true) {
             // Add null Z values, this results in a blank section in the plot
             Spectrogram.data[0].z[j] = new Array(num_bins)
@@ -1551,7 +1642,7 @@ function redraw_Spectrogram() {
     for (let i=0;i<filters.notch.length;i++) {
         // Plus one for the spectrogram plot
         const plot_offset = i * max_num_harmonics + 1
-        const logged_offset = max_num_harmonics * 2
+        const logged_offset = max_num_harmonics * num_notches
 
         // Hide all
         for (let j=0;j<max_num_harmonics;j++) {
@@ -1623,7 +1714,7 @@ function redraw_Spectrogram() {
             plot_data = build_plot_array(fundamental)
 
             const show_logged = document.getElementById("SpecNotchShowLogged").checked
-            const logged_offset = max_num_harmonics * 2
+            const logged_offset = max_num_harmonics * num_notches
             for (let j=0;j<max_num_harmonics;j++) {
                 if ((logged_tracking[i].harmonics & (1<<j)) == 0) {
                     continue
@@ -1650,7 +1741,7 @@ function update_hidden_spec(source) {
 
     // Offset by the total number of lines over
     const show_logged = document.getElementById("SpecNotchShowLogged").checked
-    const logged_offset = max_num_harmonics * 2
+    const logged_offset = max_num_harmonics * num_notches
 
     const plot_offset = notch_num * max_num_harmonics + 1
 
@@ -1681,7 +1772,7 @@ function update_logged_notch_hidden_spec(source) {
 
     // Offset by the total number of lines over
     const show_logged = source.checked
-    const logged_offset = max_num_harmonics * 2
+    const logged_offset = max_num_harmonics * num_notches
 
     for (let i=0;i<filters.notch.length;i++) {
         const plot_offset = i * max_num_harmonics + 1
@@ -1805,8 +1896,52 @@ function update_hidden(source) {
 
 }
 
+// Get estimated post filter checkboxes that can be selected
+function get_estimate_checkboxes() {
+    let ret = []
+    for (let i = 0; i < 3; i++) {
+        // Estimate needs pre-filter data for this gyro
+        if (find_instance(i, false) == null) {
+            continue
+        }
+        for (let j = 0; j < axis.length; j++) {
+            const checkbox = document.getElementById("Gyro" + i + "PostEst" + axis[j])
+            if (!checkbox.disabled) {
+                ret.push({ checkbox, gyro: i, axis: axis[j], axis_index: j })
+            }
+        }
+    }
+    return ret
+}
+
+// Show the estimated post filter if none is shown. Only for gyros with some pre-filter shown, for the axes the logged
+// post filter is shown for, or all axes if that is none
+function show_estimated() {
+    let estimates = get_estimate_checkboxes()
+    if (estimates.some((estimate) => estimate.checkbox.checked)) {
+        return
+    }
+    const pre_shown = (gyro) => axis.some((name) => document.getElementById("Gyro" + gyro + "Pre" + name).checked)
+    estimates = estimates.filter((estimate) => pre_shown(estimate.gyro))
+    let shown = estimates.filter((estimate) => document.getElementById("Gyro" + estimate.gyro + "Post" + estimate.axis).checked)
+    if (shown.length == 0) {
+        shown = estimates
+    }
+    for (const estimate of shown) {
+        estimate.checkbox.checked = true
+        fft_plot.data[get_FFT_data_index(estimate.gyro, 2, estimate.axis_index)].visible = true
+    }
+    Plotly.redraw("FFTPlot")
+}
+
+// Recalculate after filter parameter change and show the estimated post filter
+function recalculate_filters() {
+    re_calc()
+    show_estimated()
+}
+
 function get_HNotch_param_names() {
-    let prefix = ["INS_HNTCH_", "INS_HNTC2_"]
+    let prefix = ["INS_HNTCH_", "INS_HNTC2_", "INS_HNTC3_", "INS_HNTC4_"]
     let ret = []
     for (let i = 0; i < prefix.length; i++) {
         ret[i] = {enable: prefix[i] + "ENABLE",
@@ -1817,14 +1952,13 @@ function get_HNotch_param_names() {
                   ref: prefix[i] + "REF",
                   min_ratio: prefix[i] + "FM_RAT",
                   harmonics: prefix[i] + "HMNCS",
-                  options: prefix[i] + "OPTS"}
+                  options: prefix[i] + "OPTS",
+                  esc_mask: prefix[i] + "ESCMSK"}
     }
     return ret
 }
 
 function load_filters() {
-
-    update_filter_version()
 
     filters = []
     const HNotch_params = get_HNotch_param_names()
@@ -1846,6 +1980,35 @@ function load_filters() {
     }
 }
 
+// Update hidden parameters
+function update_hidden_params() {
+    const HNotch_params = get_HNotch_param_names()
+    const filter_version = get_filter_version()
+    const show_esc_mask = filter_version >= 4
+
+    // The third and fourth notches are side by side, only show their enable params unless either is enabled
+    const show_extra = HNotch_params.slice(2).some((names) => parameter_get_value(names.enable) > 0)
+
+    for (let i = 0; i < HNotch_params.length; i++) {
+        const show_all = (i < 2) || show_extra
+        for (const [key, name] of Object.entries(HNotch_params[i])) {
+            const elem = document.getElementById(name)
+            if ((key == "enable") || (elem == null)) {
+                continue
+            }
+            // Show/hide ESCMSK based on filter version
+            const show = show_all && ((key != "esc_mask") || show_esc_mask)
+            elem.parentElement.style.display = show ? "" : "none"
+        }
+        if (!show_esc_mask) {
+            parameter_set_value(HNotch_params[i].esc_mask, 0)
+        }
+
+        // Set harmonic bitmask size based on firmware capability
+        set_bitmask_size(HNotch_params[i].harmonics, (have_INS_RAW_LOG_OPT || filter_version >= 3) ? 32 : 8)
+    }
+}
+
 // Update filter params extra info
 function filter_param_read() {
     const HNotch_params = get_HNotch_param_names()
@@ -1859,6 +2022,8 @@ function filter_param_read() {
             }
         }
     }
+
+    update_hidden_params()
 
     document.getElementById('calculate_filters').disabled = false
 
@@ -1878,6 +2043,9 @@ function time_range_changed() {
 
 // build url and query string for current params and open filter tool in new window
 function open_in_filter_tool() {
+
+    // Filter Tool only has two harmonic notches
+    const extra_notches = [3, 4].filter((num) => parseFloat(document.getElementById("INS_HNTC" + num + "_ENABLE").value) > 0)
 
     // Assume same base
     let url =  new URL(window.location.href)
@@ -1909,7 +2077,7 @@ function open_in_filter_tool() {
             continue
         }
         if (Gyro_batch[i].sensor_num == gyro_instance) {
-            url.searchParams.append("GYRO_SAMPLE_RATE", Math.round(Gyro_batch[i].gyro_rate))
+            url.searchParams.append("GyroSampleRate", Math.round(Gyro_batch[i].gyro_rate))
             break
         }
     }
@@ -1941,6 +2109,11 @@ function open_in_filter_tool() {
 
     window.open(url.toString())
 
+    // Warn after opening, a popup blocker can stop the window opening if the alert is left open
+    if (extra_notches.length > 0) {
+        alert("Filter Tool supports two harmonic notches, notch " + extra_notches.join(" and ") + " will not be included")
+    }
+
 }
 
 function save_parameters() {
@@ -1967,9 +2140,9 @@ function save_parameters() {
 async function load_parameters(file) {
     var text = await file.text()
     var lines = text.split('\n')
-    for (i in lines) {
+    for (let i in lines) {
         var line = lines[i]
-        v = line.split(/[\s,=\t]+/)
+        let v = line.split(/[\s,=\t]+/)
         if (v.length >= 2) {
             var vname = v[0]
             var value = v[1]
@@ -1980,23 +2153,17 @@ async function load_parameters(file) {
     }
 
     filter_param_read()
-    re_calc()
+    recalculate_filters()
 }
 
 // Get selected filter version
-let filter_version
+let have_INS_RAW_LOG_OPT = false
+const supported_filter_versions = [1, 2, 3, 4]
 function get_filter_version() {
-    return filter_version
-}
-
-// Update the filter vesion from user buttons
-function update_filter_version() {
-    const versions = [1, 2]
-    for (const version of versions) {
+    for (const version of supported_filter_versions) {
         const version_radio_button = document.getElementById("filter_version_" + version)
         if (version_radio_button.checked) {
-            filter_version = version
-            return
+            return version
         }
     }
 }
@@ -2098,6 +2265,13 @@ function load_from_batch(log, num_gyro, gyro_rate, get_param) {
                                     z: z })
     }
 
+    // Remove any batches with no data
+    for (let i = 0; i < Gyro_batch.length; i++) {
+        if (Gyro_batch[i]?.length === 0) {
+            Gyro_batch[i] = null
+        }
+    }
+
     // Work out if logging is pre/post from param value
     const INS_LOG_BAT_OPT = get_param("INS_LOG_BAT_OPT", false)
     const _doing_sensor_rate_logging = (INS_LOG_BAT_OPT & (1 << 0)) != 0
@@ -2175,6 +2349,11 @@ function load_from_batch(log, num_gyro, gyro_rate, get_param) {
     }
 }
 
+// Raw IMU data logged with gaps longer than this is split, so data logged slowly, for example rate limited while
+// disarmed by LOG_DARM_RATEMAX, ends up in batches too short to use. This allows for one missed sample from external
+// AHRS IMUs, which log at 50 Hz by default. Data rate limited to about 22 Hz or faster is not split by this.
+const raw_max_dt = 0.045
+
 // Log from raw sensor logging
 function load_from_raw_log(log, num_gyro, gyro_rate, get_param) {
     Gyro_batch = []
@@ -2229,8 +2408,10 @@ function load_from_raw_log(log, num_gyro, gyro_rate, get_param) {
             // Take running average of sample time, split into batches for gaps
             // Use threshold of 5 times the avarage gap seen so far.
             // This should mean we get a new batch after two missed meassages
+            // Also split for any gap over the max dt
             count++
-            if (((time[j] - time[j-1])*count) > ((time[j] - time[batch_start]) * 5) || (j == (len - 1))) {
+            const gap = time[j] - time[j-1]
+            if (((gap*count) > ((time[j] - time[batch_start]) * 5)) || ((gap * US2S) > raw_max_dt) || (j == (len - 1))) {
                 if (count >= 64) {
                     // Must have at least 64 samples in each batch
                     const sample_rate = 1000000 / ((time[j-1] - time[batch_start]) / count)
@@ -2239,9 +2420,9 @@ function load_from_raw_log(log, num_gyro, gyro_rate, get_param) {
 
                     Gyro_batch[i].push({ sample_time: time[batch_start] * US2S,
                                         sample_rate: sample_rate,
-                                        x: GyrX.slice(batch_start, j-i),
-                                        y: GyrY.slice(batch_start, j-i),
-                                        z: GyrZ.slice(batch_start, j-i) })
+                                        x: GyrX.slice(batch_start, j),
+                                        y: GyrY.slice(batch_start, j),
+                                        z: GyrZ.slice(batch_start, j) })
                 }
 
                 // Start the next batch from this point
@@ -2260,9 +2441,9 @@ function load_from_raw_log(log, num_gyro, gyro_rate, get_param) {
         // Assume a constant sample rate for the FFT
         const sample_rate = sample_rate_sum / sample_rate_count
         Gyro_batch[i].gyro_rate = sample_rate
-        if (gyro_rate[i] != null) {
+        if (gyro_rate[Gyro_batch[i].sensor_num] != null) {
             // Make sure rate is at least the reported sampling rate
-            Gyro_batch[i].gyro_rate = Math.max(gyro_rate[i], Gyro_batch[i].gyro_rate)
+            Gyro_batch[i].gyro_rate = Math.max(gyro_rate[Gyro_batch[i].sensor_num], Gyro_batch[i].gyro_rate)
         }
 
     }
@@ -2301,6 +2482,10 @@ async function load(log_file) {
     await import_done
 
     const start = performance.now()
+
+    // Log type picked by the user before loading, reset() clears the selection
+    // The buttons are disabled once a log has been loaded, so a previous log's type is not a choice
+    const batch_selected = !document.getElementById("log_type_batch").disabled && document.getElementById("log_type_batch").checked
 
     // Reset buttons and labels
     reset()
@@ -2364,7 +2549,9 @@ async function load(log_file) {
 
     } else {
         // Have both, use selected
-        use_batch = document.getElementById("log_type_batch").checked
+        use_batch = batch_selected
+        document.getElementById("log_type_batch").checked = use_batch
+        document.getElementById("log_type_raw").checked = !use_batch
     }
 
     // Cannot change log type after the log has been loaded, disable both buttons
@@ -2396,10 +2583,16 @@ async function load(log_file) {
         const version_radio_button = document.getElementById("filter_version_" + version)
         if (version_radio_button != null) {
             version_radio_button.checked = true
+        } else {
+            alert("Unsupported filter version: " + version)
+
+            // Default to the latest version in this case
+            document.getElementById("filter_version_" + supported_filter_versions.at(-1)).checked = true
         }
     }
-    document.getElementById("filter_version_1").disabled = false
-    document.getElementById("filter_version_2").disabled = false
+    for (const version of supported_filter_versions) {
+        document.getElementById("filter_version_" + version).disabled = false
+    }
 
     // Load potential sources of notch tracking targets
     tracking_methods = [new StaticTarget(),
@@ -2410,8 +2603,10 @@ async function load(log_file) {
                         new RPMTarget(log, 2, 5)]
 
     // Load logged notch fequencies for comparison
-    logged_tracking = [ new LoggedNotch(log, 0),
-                        new LoggedNotch(log, 1) ]
+    logged_tracking = []
+    for (let i = 0; i < num_notches; i++) {
+        logged_tracking.push(new LoggedNotch(log, i))
+    }
 
     // If log data is present allow user to show it
     let show_logged_notch = false
@@ -2423,17 +2618,12 @@ async function load(log_file) {
     document.getElementById("SpecNotchShowLogged").disabled = !show_logged_notch
 
     // Use presence of raw log options param to work out if 8 or 16 harmonics are avalable
-    const have_16_harmonics = get_param("INS_RAW_LOG_OPT") != null
+    have_INS_RAW_LOG_OPT = get_param("INS_RAW_LOG_OPT") != null
 
     // Read from log into HTML box
     const HNotch_params = get_HNotch_param_names()
     for (let i = 0; i < HNotch_params.length; i++) {
         for (const param of Object.values(HNotch_params[i])) {
-            // Set harmonic bitmask size
-            if (param.endsWith("HMNCS")) {
-                // Although only 16 harmonic are supported the underlying param type was changed to 32bit
-                set_bitmask_size(param, have_16_harmonics ? 32 : 8)
-            }
             const value = get_param(param)
             if (value != null) {
                 parameter_set_value(param, value)
@@ -2493,7 +2683,7 @@ async function load(log_file) {
     let primary_gyro = 0
     const AHRS_EKF_TYPE = get_param("AHRS_EKF_TYPE")
     const EK3_PRIMARY = get_param("EK3_PRIMARY")
-    if ((AHRS_EKF_TYPE == 3) && (EK3_PRIMARY != null)) {
+    if ((AHRS_EKF_TYPE == 3) && (EK3_PRIMARY != null) && (EK3_PRIMARY >= 0) && (EK3_PRIMARY <= 2)) {
         primary_gyro = EK3_PRIMARY
 
         // Add label to primary
@@ -2520,8 +2710,9 @@ async function load(log_file) {
     // Enable top level filter params
     parameter_set_disable("INS_GYRO_FILTER", false)
     parameter_set_disable("SCHED_LOOP_RATE", false)
-    parameter_set_disable("INS_HNTCH_ENABLE", false)
-    parameter_set_disable("INS_HNTC2_ENABLE", false)
+    for (const names of get_HNotch_param_names()) {
+        parameter_set_disable(names.enable, false)
+    }
 
     // Load filters from params
     filter_param_read()
@@ -2635,6 +2826,8 @@ async function load(log_file) {
 
     // Calculate FFT
     calculate()
+
+    update_usable_data()
 
     // Update transfer function from filter setting
     calculate_transfer_function()

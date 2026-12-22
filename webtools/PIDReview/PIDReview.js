@@ -4,7 +4,7 @@ var DataflashParser
 const import_done = import('../modules/JsDataflashParser/parser.js').then((mod) => { DataflashParser = mod.default });
 
 // Keys in data object to run FFT of
-const fft_keys = ["Tar", "Act", "Err", "P", "I", "D", "FF", "Out"]
+const fft_keys = ["Tar", "Act", "Err", "P", "I", "D", "FF", "DFF", "Out"]
 
 function run_batch_fft(data_set) {
 
@@ -64,7 +64,8 @@ function run_batch_fft(data_set) {
                 // Log section is too short, skip
                 continue
             }
-            var ret = run_fft(data_set[j][i], fft_keys, window_size, window_spacing, windowing_function, fft)
+            const valid_keys = fft_keys.filter(key => data_set[j][i][key] != null)
+            var ret = run_fft(data_set[j][i], valid_keys, window_size, window_spacing, windowing_function, fft)
 
             // Initialize arrays
             if (!have_data) {
@@ -76,7 +77,7 @@ function run_batch_fft(data_set) {
             }
 
             data_set[j].FFT.time.push(...array_offset(array_scale(ret.center, sample_time), data_set[j][i].time[0]))
-            for (const key of fft_keys) {
+            for (const key of valid_keys) {
                 data_set[j].FFT[key].push(...ret[key])
             }
         }
@@ -231,7 +232,7 @@ function setup_plots(log_index, file_name) {
     Plotly.newPlot(plot, TimeInputs.data, TimeInputs.layout, {displaylogo: false})
 
 
-    const pid_outputs = ["P","I","D","FF","Output"]
+    const pid_outputs = ["P","I","D","FF","D FF","Output"]
     TimeOutputs.data = []
     for (const item of pid_outputs) {
         TimeOutputs.data.push({ mode: "lines",
@@ -355,7 +356,7 @@ function link_plots(log_index) {
 }
 
 // Add data sets to FFT plot
-const plot_types = ["Target", "Actual", "Error", "P", "I", "D", "FF", "Output"]
+const plot_types = ["Target", "Actual", "Error", "P", "I", "D", "FF", "D FF", "Output"]
 function get_FFT_data_index(set_num, plot_type) {
     return set_num*plot_types.length + plot_type
 }
@@ -371,12 +372,14 @@ function setup_FFT_data_inner(log_index) {
     if (!PID_log_messages) return;
 
     const PID = PID_log_messages[get_axis_index()]
+    document.getElementById("step_note_" + log_index).hidden = true
 
     // Clear existing data
     TimeInputs.layout.shapes = []
     TimeOutputs.layout.shapes = []
     fft_plot.data = []
     step_plot.data = []
+    show_step_stats([], log_index)
 
 
     // Add group for each param set
@@ -490,6 +493,7 @@ function clear_calculation_inner(log_index) {
     }
     // Enable button to fix
     document.getElementById("calculate").disabled = false
+    document.getElementById("step_note_" + log_index).hidden = true
 
     for (let i = 0; i < PID_log_messages.length; i++) {
         if ((PID_log_messages[i] == null) || (PID_log_messages[i].sets == null)) {
@@ -548,7 +552,7 @@ function find_start_index(time) {
     const start_time = parseFloat(document.getElementById("TimeStart").value)
 
     var start_index = 0
-    for (j = 0; j<time.length; j++) {
+    for (let j = 0; j<time.length; j++) {
         // Move forward start index while time is less than start time
         if (time[j] < start_time) {
             start_index = j
@@ -562,7 +566,7 @@ function find_end_index(time) {
     const end_time = parseFloat(document.getElementById("TimeEnd").value)
 
     var end_index = 0
-    for (j = 0; j<time.length-1; j++) {
+    for (let j = 0; j<time.length-1; j++) {
         // Move forward end index while time is less than end time
         if (time[j] <= end_time) {
             end_index = j + 1
@@ -617,13 +621,13 @@ function add_param_sets_inner(log_index) {
     set_cell_style(item)
 
     const names = get_PID_param_names(PID.params.prefix)
-    for (const [name, param_string] of Object.entries(names)) {
+    for (const [name, param] of Object.entries(names)) {
         let item = document.createElement("th")
         header.appendChild(item)
         set_cell_style(item)
 
-        item.appendChild(document.createTextNode(name.replace("_", " ")))
-        item.setAttribute('title', param_string)
+        item.appendChild(document.createTextNode(param.title))
+        item.setAttribute('title', param.name)
     }
 
     // Add Actions column
@@ -672,21 +676,21 @@ function add_param_sets_inner(log_index) {
         checkbox.disabled = (valid_sets == 1) || !valid
         item.appendChild(checkbox)
 
-        for (const name of Object.keys(names)) {
+        for (const [key, param] of Object.entries(names)) {
             let item = document.createElement("td")
             row.appendChild(item)
             set_cell_style(item, color)
 
-            const value = set[name]
+            const value = set[key]
             if (value == null) {
                 continue
             }
 
-            const text = document.createTextNode(value.toFixed(4))
+            const text = document.createTextNode(value.toFixed(param.decimalPlaces))
 
             let changed = false
             if (i > 0) {
-                const last_value = PID.params.sets[i-1][name]
+                const last_value = PID.params.sets[i-1][key]
                 if (value != last_value) {
                     changed = true
                 }
@@ -739,6 +743,11 @@ function add_param_sets_inner(log_index) {
     document.getElementById("Spec_D").disabled = !have_all
     document.getElementById("Spec_FF").disabled = !have_all
 
+    // DFF is only available in newer firmware logs
+    const have_DFF = have_all && PID.sets.some(set => set != null && set.some(batch => batch.DFF != null))
+    document.getElementById("PIDX_DFF").disabled = !have_DFF
+    document.getElementById("Spec_DFF").disabled = !have_DFF
+
     // Uncheck any that are disabled
     if (!have_all) {
         document.getElementById("PIDX_Err").checked = false
@@ -746,17 +755,20 @@ function add_param_sets_inner(log_index) {
         document.getElementById("PIDX_I").checked = false
         document.getElementById("PIDX_D").checked = false
         document.getElementById("PIDX_FF").checked = false
+    }
+    if (!have_DFF) {
+        document.getElementById("PIDX_DFF").checked = false
+    }
 
-        // Change to Out on spectrogram if disabled option is set
-        const disabled_checked = document.getElementById("Spec_Err").checked ||
-                                 document.getElementById("Spec_P").checked ||
-                                 document.getElementById("Spec_I").checked ||
-                                 document.getElementById("Spec_D").checked ||
-                                 document.getElementById("Spec_FF").checked
-        if (disabled_checked) {
-            document.getElementById("Spec_Out").checked = true
-        }
-    
+    // Change to Out on spectrogram if disabled option is set
+    const disabled_checked = document.getElementById("Spec_Err").checked ||
+                             document.getElementById("Spec_P").checked ||
+                             document.getElementById("Spec_I").checked ||
+                             document.getElementById("Spec_D").checked ||
+                             document.getElementById("Spec_FF").checked ||
+                             document.getElementById("Spec_DFF").checked
+    if ((!have_all || !have_DFF) && disabled_checked) {
+        document.getElementById("Spec_Out").checked = true
     }
 
 
@@ -829,12 +841,17 @@ function redraw_inner(log_index) {
             if ("FF" in set[i]) {
                 TimeOutputs.data[3].y = TimeOutputs.data[3].y.concat(set[i].FF)
             }
-            TimeOutputs.data[4].y = TimeOutputs.data[4].y.concat(set[i].Out)
+            if (set[i].DFF != null) {
+                TimeOutputs.data[4].y = TimeOutputs.data[4].y.concat(set[i].DFF)
+            }
+            TimeOutputs.data[5].y = TimeOutputs.data[5].y.concat(set[i].Out)
         }
     }
 
     // Set X axis to selected time range
     const time_range = [ parseFloat(document.getElementById("TimeStart").value), parseFloat(document.getElementById("TimeEnd").value) ]
+
+    TimeInputs.layout.yaxis.title.text = PID.units
 
     TimeInputs.layout.xaxis.autorange = false
     TimeInputs.layout.xaxis.range = time_range
@@ -845,8 +862,8 @@ function redraw_inner(log_index) {
     // Rectangles to show param changes
     if (PID.params.sets.length > 1) {
         for (let i = 0; i < PID.params.sets.length; i++) {
-            const set_start = Math.max(time_range[0], PID.params.sets[i].start_time)
-            const set_end = Math.min(time_range[1], PID.params.sets[i].end_time)
+            const set_start = Math.max(PID_log_messages.start_time, PID.params.sets[i].start_time)
+            const set_end = Math.min(PID_log_messages.end_time, PID.params.sets[i].end_time)
 
             TimeInputs.layout.shapes[i].x0 = set_start
             TimeInputs.layout.shapes[i].x1 = set_end
@@ -1034,7 +1051,7 @@ function redraw_Spectrogram_inner(log_index) {
         // Setup z data
         const len = skip_flag.length
         let index = 0
-        for (j = 0; j<len; j++) {
+        for (let j = 0; j<len; j++) {
             if (skip_flag[j] == true) {
                 // Add null Z values, this results in a blank section in the plot
                 Spectrogram.data[0].z.push(new Array(num_bins))
@@ -1048,6 +1065,142 @@ function redraw_Spectrogram_inner(log_index) {
     }
 
     Plotly.redraw("Spectrogram_" + log_index)
+}
+
+// Step response stats, relative to the final value
+const step_stats_end_time = 0.4
+const step_stats_final_start = 0.2
+const step_stats_final_min = 0.5
+const step_stats_final_max = 1.5
+// The response is taken as still rising if its peak is in this time at the end, it rose over this time, and it ends
+// within the settling band of the peak
+const step_stats_rising_time = 0.05
+const step_stats_settle_band = 0.05
+function get_step_stats(time, response) {
+    // The end of the estimate is not used as it can turn up or down due to the method
+    // No stats if the estimate is too short (small FFT window or high log rate)
+    const end_index = time.findIndex((t) => t > step_stats_end_time)
+    if (end_index < 0) {
+        return
+    }
+    const len = end_index
+    const final_start = time.findIndex((t) => t >= step_stats_final_start)
+    if ((len < 20) || (final_start < 0) || (final_start >= len - 1)) {
+        return
+    }
+
+    // Final value is the mean of the response over the final window
+    let final = 0
+    for (let i = final_start; i < len; i++) {
+        final += response[i]
+    }
+    final /= len - final_start
+    if (!(final >= step_stats_final_min) || !(final <= step_stats_final_max)) {
+        // Estimate does not settle near 1, stats would be misleading
+        return { final, unreliable: true }
+    }
+
+    // Rise time from 10% to 90%
+    const i10 = response.findIndex((y) => y >= 0.1 * final)
+    const i90 = response.findIndex((y) => y >= 0.9 * final)
+    const rise_time = ((i10 >= 0) && (i90 >= 0) && (i90 < len)) ? time[i90] - time[i10] : null
+
+    // Peak and overshoot
+    let peak_index = 0
+    for (let i = 1; i < len; i++) {
+        if (response[i] > response[peak_index]) {
+            peak_index = i
+        }
+    }
+    const peak = response[peak_index]
+
+    // Overshoot of the peak over the final value, none if the response is still rising at the end
+    // Judged on the trend at the end rather than whether the last sample is the peak, so it does not flip on noise
+    const rising_start = Math.max(0, time.findIndex((t) => t >= time[len - 1] - step_stats_rising_time))
+    const rising = (peak_index >= rising_start) && (response[len - 1] > response[rising_start]) && ((peak - response[len - 1]) <= step_stats_settle_band * final)
+    const overshoot = rising ? 0 : Math.max(0, (peak - final) / final) * 100
+
+    // Settling time, last time outside 5% of the final value, must settle before the end of the final window
+    let settling_index = 0
+    for (let i = len - 1; i >= 0; i--) {
+        if (Math.abs(response[i] - final) > step_stats_settle_band * final) {
+            settling_index = i + 1
+            break
+        }
+    }
+    const settling_time = (settling_index < len) ? time[settling_index] : null
+
+    return { final, rise_time, peak, peak_time: time[peak_index], overshoot, settling_time }
+}
+
+// Show table of step response stats, skipping tests that are not selected
+let last_step_stats = []
+function show_step_stats(all_stats, log_index) {
+    last_step_stats[log_index] = all_stats
+    // The test table is for the last log, other logs can have tests with no checkbox
+    const stats = all_stats.filter((set) => {
+        const checkbox = document.getElementById("set_selection_" + set.set)
+        return (checkbox == null) || checkbox.checked
+    })
+    let div = document.getElementById("step_stats_" + log_index)
+    div.replaceChildren()
+    div.hidden = stats.length == 0
+    if (stats.length == 0) {
+        return
+    }
+
+    let table = document.createElement("table")
+    table.style.borderCollapse = "collapse"
+    table.style.margin = "0 auto"
+    div.appendChild(table)
+
+    function add_cell(row, type, text, color) {
+        let cell = document.createElement(type)
+        cell.style.border = "1px solid var(--line)"
+        cell.style.padding = "4px 8px"
+        if (color != null) {
+            cell.style.color = color
+        }
+        cell.appendChild(document.createTextNode(text))
+        row.appendChild(cell)
+    }
+    // Times in seconds to match the plot, values as a percentage of the step
+    function seconds(time) {
+        return (time == null) ? "-" : time.toFixed(3) + " s"
+    }
+    function percent(value) {
+        return (value * 100).toFixed(0) + " %"
+    }
+
+    let header = document.createElement("tr")
+    table.appendChild(header)
+    for (const title of ["", "Rise time (10-90%)", "Peak", "Peak time", "Overshoot", "Settling time (5%)", "Final value"]) {
+        add_cell(header, "th", title)
+    }
+    for (const set of stats) {
+        let row = document.createElement("tr")
+        table.appendChild(row)
+        add_cell(row, "td", set.name, set.color)
+        if (set.unreliable) {
+            for (let i = 0; i < 5; i++) {
+                add_cell(row, "td", "-")
+            }
+            add_cell(row, "td", percent(set.final))
+            continue
+        }
+        add_cell(row, "td", seconds(set.rise_time))
+        add_cell(row, "td", percent(set.peak))
+        add_cell(row, "td", seconds(set.peak_time))
+        add_cell(row, "td", set.overshoot.toFixed(0) + " %")
+        add_cell(row, "td", (set.settling_time == null) ? "> " + seconds(step_stats_end_time) : seconds(set.settling_time))
+        add_cell(row, "td", percent(set.final))
+    }
+
+    let note = document.createElement("p")
+    note.style.margin = "4px 0 0 0"
+    note.style.textAlign = "center"
+    note.appendChild(document.createTextNode("Measured on the mean response up to " + seconds(step_stats_end_time) + ". Rise time, overshoot and settling time are relative to the final value, the mean from " + seconds(step_stats_final_start) + " to " + seconds(step_stats_end_time) + ". Overshoot is 0 if the response is still rising at the end. Not shown if the final value is not between " + percent(step_stats_final_min) + " and " + percent(step_stats_final_max) + "."))
+    div.appendChild(note)
 }
 
 // Redraw step response
@@ -1066,6 +1219,9 @@ function redraw_step_inner(log_index) {
 
     const PID = PID_log_messages[get_axis_index()]
 
+    // Stats for the mean step response of each set
+    let step_stats = []
+
     // Although we re-calculate the FFT, because were just using larger window overlap the original FFT can still be checked for validity
     const num_sets = PID.sets.length
     var valid_sets = 0
@@ -1078,8 +1234,12 @@ function redraw_step_inner(log_index) {
         const plot_index = i*2
         step_plot.data[plot_index].x = []
         step_plot.data[plot_index].y = []
+        step_plot.data[plot_index+1].x = []
+        step_plot.data[plot_index+1].y = []
     }
+    document.getElementById("step_note_" + log_index).hidden = true
     if (valid_sets == 0) {
+        show_step_stats([], log_index)
         Plotly.redraw("step_plot_" + log_index)
         return
     }
@@ -1135,6 +1295,9 @@ function redraw_step_inner(log_index) {
 
     // Pre-calculate inverse
     sn = array_inverse(sn)
+
+    // True if there is at least one step estimate
+    let have_steps = false
 
     // For each data set
     for (let j = 0; j < num_sets; j++) {
@@ -1220,6 +1383,7 @@ function redraw_step_inner(log_index) {
                 // No good steps, skip this set
                 continue
             }
+            have_steps = true
 
             // Plot mean
             step_plot.data[plot_index+1].x = time
@@ -1230,12 +1394,30 @@ function redraw_step_inner(log_index) {
             step_plot.data[plot_index].visible = (valid_sets == 1)
         }
 
+        // Stats of the final mean for this set
+        if (mean_count > 0) {
+            const stats = get_step_stats(time, step_plot.data[plot_index+1].y)
+            if (stats != null) {
+                step_stats.push(Object.assign({ set: j, name: "Test " + (j+1), color: plot_default_color(j) }, stats))
+            }
+        }
+
+    }
+
+    // Explain an empty plot, the threshold is in the units of the axis
+    let note = document.getElementById("step_note_" + log_index)
+    note.hidden = have_steps
+    note.textContent = "No step response: not enough of the analysis time has a target above 20 " + PID.units + "."
+    if (PID.units == "deg /s") {
+        note.textContent += " Select a section with some sharp stick inputs."
     }
 
     step_plot.layout.yaxis.range = [0, 2]
     step_plot.layout.yaxis.autorange = false
 
     Plotly.redraw("step_plot_" + log_index)
+
+    show_step_stats(step_stats, log_index)
 
 } 
 
@@ -1251,7 +1433,7 @@ function update_hidden_inner(source, log_index) {
         var index
         for (let j = 0; j < fft_keys.length; j++) {
             const key = fft_keys[j]
-            if (id.endsWith(key)) {
+            if (id.endsWith("_" + key)) {
                 index = j
                 break
             }
@@ -1301,6 +1483,7 @@ function update_hidden_inner(source, log_index) {
 
         // Set mean plot
         step_plot.data[set_index+1].visible = check
+        show_step_stats(last_step_stats[log_index] || [], log_index)
 
         // See how many mean lines are showing and hide plot of all
         let visible_mean = 0
@@ -1344,15 +1527,68 @@ function time_range_changed_inner(log_index) {
 }
 
 function get_PID_param_names(prefix) {
-    return { KP:            prefix + "P",
-             KI:            prefix + "I",
-             KD:            prefix + "D",
-             FF:            prefix + "FF",
-             I_max:         prefix + "IMAX",
-             Target_filter: prefix + "FLTT",
-             Error_filter:  prefix + "FLTE",
-             D_filter:      prefix + "FLTD",
-             Slew_max:      prefix + "SMAX"}
+    return { 
+        KP: {
+            title: "KP",
+            name: prefix + "P",
+            decimalPlaces: 4,
+        },
+        KI: {
+            title: "KI",
+            name: prefix + "I",
+            decimalPlaces: 4,
+        },
+        KD: {
+            title: "KD",
+            name: prefix + "D",
+            decimalPlaces: 4,
+        },
+        FF: {
+            title: "KFF",
+            name: prefix + "FF",
+            decimalPlaces: 4,
+        },
+        D_FF: {
+            title: "KDFF",
+            name: prefix + "D_FF",
+            decimalPlaces: 4,
+        },
+        I_max: {
+            title: "I Max",
+            name: prefix + "IMAX",
+            decimalPlaces: 4,
+        },
+        Target_filter: {
+            title: "Target Filter (Hz)",
+            name: prefix + "FLTT",
+            decimalPlaces: 4,
+        },
+        Notch_target: {
+            title: "Target Notch Index",
+            name: prefix + "NTF",
+            decimalPlaces: 0,
+        },
+        Error_filter: {
+            title: "Error Filter (Hz)",
+            name: prefix + "FLTE",
+            decimalPlaces: 4,
+        },
+        Notch_error: {
+            title: "Error Notch Index",
+            name: prefix + "NEF",
+            decimalPlaces: 0,
+        },
+        D_filter: {
+            title: "D Filter (Hz)",
+            name: prefix + "FLTD",
+            decimalPlaces: 4,
+        },
+        Slew_max: {
+            title: "Slew Max",
+            name: prefix + "SMAX",
+            decimalPlaces: 4,
+        }
+    }
 }
 
 // Split use the given time array to return split points in log data
@@ -1392,12 +1628,12 @@ function split_into_batches(PID_log_messages, index, time) {
         if (((time[j] - time[j-1])*count) > ((time[j] - time[batch_start]) * 5) || (j == (len - 1)) || past_set_end) {
             if (count >= 64) {
                 // Must have at least 64 samples in each batch
-                const sample_rate = 1 / ((time[j-1] - time[batch_start]) / count)
+                const sample_rate = (j - 1 - batch_start) / (time[j-1] - time[batch_start])
                 sample_rate_sum += sample_rate
                 sample_rate_count++
 
-                // Add to batch
-                ret.push({param_set: param_set, sample_rate: sample_rate, batch_start: batch_start, batch_end: j-1})
+                // Add to batch, batch_end is one past the last sample, it is only used as the end of slice which excludes it
+                ret.push({param_set: param_set, sample_rate: sample_rate, batch_start: batch_start, batch_end: j})
             }
             if (past_set_end) {
                 // Move on to next set
@@ -1444,6 +1680,8 @@ function create_log_dom(log_index, file_name) {
 
    <h3>Step Response</h3>
    <div id="step_plot_${log_index}" style="height:450px"></div>
+   <div id="step_stats_${log_index}" class="scroll" hidden></div>
+   <p id="step_note_${log_index}" hidden></p>
 
    <h3>PID Spectrogram</h3>
    <div id="Spectrogram_${log_index}" style="height:450px"></div>
@@ -1477,17 +1715,8 @@ function render_technical_suggestions() {
         let PID = loaded_logs[i][get_axis_index()];
         if(!PID || !PID.sets || PID.sets.length === 0) continue;
         
-        let step_y = null;
-        let step_x = null;
-        try {
-            let step_data = step_plot_arr[i].data;
-            for(let p=0; p<step_data.length; p++){
-                if(step_data[p].name && step_data[p].name.startsWith("Test") && step_data[p].y && step_data[p].y.length > 0) {
-                    step_y = step_data[p].y;
-                    step_x = step_data[p].x;
-                }
-            }
-        } catch(e) {}
+        // Same numbers as the table under the step response plot, latest test with a usable response
+        const step = (last_step_stats[i] || []).filter(s => !s.unreliable && s.rise_time != null).at(-1);
 
         let peak_freq = 0;
         let peak_amp = 0;
@@ -1509,21 +1738,10 @@ function render_technical_suggestions() {
         let risetime = 0;
         let suggestion = "Insufficient data for analysis.";
         
-        if (step_y && step_y.length > 0) {
-            let max_val = Math.max(...step_y.filter(v => !isNaN(v)));
-            overshoot = Math.max(0, (max_val - 1.0) * 100);
-            
-            let t10 = -1, t90 = -1;
-            for(let j=0; j<step_y.length; j++){
-                if(!isNaN(step_y[j])) {
-                    if(t10 < 0 && step_y[j] >= 0.1) t10 = step_x[j];
-                    if(t90 < 0 && step_y[j] >= 0.9) t90 = step_x[j];
-                }
-            }
-            if(t10 >= 0 && t90 >= 0) {
-                risetime = ((t90 - t10)*1000);
-            }
-            
+        if (step) {
+            overshoot = step.overshoot;
+            risetime = step.rise_time * 1000;
+
             suggestion = "Good tuning.";
             if (overshoot > 15) {
                 suggestion = "High overshoot. Suggest increasing D or decreasing P.";
@@ -1535,7 +1753,7 @@ function render_technical_suggestions() {
         }
 
         let trend_str = "";
-        if (prev_overshoot !== null && prev_risetime !== null) {
+        if (step && prev_overshoot !== null && prev_risetime !== null) {
             let over_diff = overshoot - prev_overshoot;
             let rise_diff = risetime - prev_risetime;
             trend_str = `<br><b>Trend vs Prev:</b> Overshoot ${over_diff > 0 ? '+' : ''}${over_diff.toFixed(1)}%, Rise Time ${rise_diff > 0 ? '+' : ''}${rise_diff.toFixed(1)}ms. `;
@@ -1551,8 +1769,10 @@ function render_technical_suggestions() {
             }
         }
 
-        prev_overshoot = overshoot;
-        prev_risetime = risetime;
+        if (step) {
+            prev_overshoot = overshoot;
+            prev_risetime = risetime;
+        }
 
         let osc_str = "None";
         if (peak_amp > -40 && peak_freq > 10) { // arbitrary threshold for resonance
@@ -1561,8 +1781,8 @@ function render_technical_suggestions() {
         }
         
         html += `<tr><td>Log ${i+1}: ${loaded_logs[i].file_name || "Unknown"}</td>`;
-        html += `<td>${overshoot.toFixed(1)} %</td>`;
-        html += `<td>${risetime.toFixed(1)} ms</td>`;
+        html += `<td>${step ? overshoot.toFixed(1) + " %" : "-"}</td>`;
+        html += `<td>${step ? risetime.toFixed(1) + " ms" : "-"}</td>`;
         html += `<td>${osc_str}</td>`;
         html += `<td>${suggestion} ${trend_str}</td></tr>`;
     }
@@ -1584,27 +1804,69 @@ async function load(log_file, file_name) {
     // Reset buttons and labels
     reset()
 
-    // Reset log object                                  Copter          Plane
-    let PID_log_messages = [ {id: ["PIDR"],      prefixes: [ "ATC_RAT_RLL_", "RLL_RATE_"]},
-                         {id: ["PIDP"],      prefixes: [ "ATC_RAT_PIT_", "PTCH_RATE_"]},
-                         {id: ["PIDY"],      prefixes: [ "ATC_RAT_YAW_", "YAW_RATE_"]},
-                         {id: ["PIQR"],      prefixes: [                 "Q_A_RAT_RLL_"]},
-                         {id: ["PIQP"],      prefixes: [                 "Q_A_RAT_PIT_"]},
-                         {id: ["PIQY"],      prefixes: [                 "Q_A_RAT_YAW_"]},
-                         {id: ["RATE", "R"], prefixes: [ "ATC_RAT_RLL_", "Q_A_RAT_RLL_"]},
-                         {id: ["RATE", "P"], prefixes: [ "ATC_RAT_PIT_", "Q_A_RAT_PIT_"]},
-                         {id: ["RATE", "Y"], prefixes: [ "ATC_RAT_YAW_", "Q_A_RAT_YAW_"]} ]
+    let PID_log_messages
+    let log = new DataflashParser()
+    log.processData(log_file , [])
+
+    open_in_update(log)
+
+    // Get vehicle type
+    const { build_type } = get_version_and_board(log)
+
+    // Get PID object avalavle for vehicle type
+    const rad2deg = 180.0 / Math.PI
+    const degUnits = "deg /s"
+    switch (build_type) {
+        case 1: // Rover
+            PID_log_messages = [
+                {id: ["PIDS"], prefixes: ["ATC_STR_RAT_"], unitScale: rad2deg, units: degUnits },
+                {id: ["PIDA"], prefixes: ["ATC_SPEED_"],   unitScale: 1.0,     units: "m / s" }
+            ]
+            break
+
+        case 2: // Copter
+            PID_log_messages = [
+                {id: ["PIDR"],      prefixes: ["ATC_RAT_RLL_"], unitScale: rad2deg, units: degUnits },
+                {id: ["PIDP"],      prefixes: ["ATC_RAT_PIT_"], unitScale: rad2deg, units: degUnits },
+                {id: ["PIDY"],      prefixes: ["ATC_RAT_YAW_"], unitScale: rad2deg, units: degUnits },
+                {id: ["RATE", "R"], prefixes: ["ATC_RAT_RLL_"], unitScale: rad2deg, units: degUnits },
+                {id: ["RATE", "P"], prefixes: ["ATC_RAT_PIT_"], unitScale: rad2deg, units: degUnits },
+                {id: ["RATE", "Y"], prefixes: ["ATC_RAT_YAW_"], unitScale: rad2deg, units: degUnits }
+            ]
+            break
+
+        case 3: // Plane
+            PID_log_messages = [
+                {id: ["PIDR"],      prefixes: ["RLL_RATE_"],    unitScale: 1.0,     units: degUnits },
+                {id: ["PIDP"],      prefixes: ["PTCH_RATE_"],   unitScale: 1.0,     units: degUnits },
+                {id: ["PIDY"],      prefixes: ["YAW_RATE_"],    unitScale: 1.0,     units: degUnits },
+                {id: ["PIQR"],      prefixes: ["Q_A_RAT_RLL_"], unitScale: rad2deg, units: degUnits },
+                {id: ["PIQP"],      prefixes: ["Q_A_RAT_PIT_"], unitScale: rad2deg, units: degUnits },
+                {id: ["PIQY"],      prefixes: ["Q_A_RAT_YAW_"], unitScale: rad2deg, units: degUnits },
+                {id: ["RATE", "R"], prefixes: ["Q_A_RAT_RLL_"], unitScale: rad2deg, units: degUnits },
+                {id: ["RATE", "P"], prefixes: ["Q_A_RAT_PIT_"], unitScale: rad2deg, units: degUnits },
+                {id: ["RATE", "Y"], prefixes: ["Q_A_RAT_YAW_"], unitScale: rad2deg, units: degUnits },
+            ]
+            break
+
+        default:
+            alert("Vehicle Type not supported")
+            return
+    }
+
+    // The axis buttons and test tables are shared, so all loaded logs must have the same axes
+    if ((loaded_logs.length > 0) && (loaded_logs[0].build_type != build_type)) {
+        alert("This log is from a different vehicle type. Reload the page to review it.")
+        return
+    }
+    PID_log_messages.build_type = build_type
+
 
     // Set flags for no data
     PID_log_messages.have_data = false
     for (let i = 0; i < PID_log_messages.length; i++) {
         PID_log_messages[i].have_data = false
     }
-
-    let log = new DataflashParser()
-    log.processData(log_file , [])
-
-    open_in_update(log)
 
     // micro seconds to seconds helpers
     const US2S = 1 / 1000000
@@ -1629,14 +1891,14 @@ async function load(log_file, file_name) {
             let last_set_end
             for (let j = 0; j < PARM.Name.length; j++) {
                 const param_name = PARM.Name[j]
-                for (const [name, param_string] of Object.entries(names)) {
-                    if (param_name !== param_string) {
+                for (const [key, param] of Object.entries(names)) {
+                    if (param_name !== param.name) {
                         continue
                     }
                     const time = PARM.TimeUS[j] * US2S
                     const value = PARM.Value[j]
                     found_param = true
-                    if (param_values[name] != null  && (param_values[name] != value)) {
+                    if (param_values[key] != null  && (param_values[key] != value)) {
                         if ((last_set_end == null) || (time - last_set_end > 1.0)) {
                             // First param change for a second
                             last_set_end = time
@@ -1649,12 +1911,12 @@ async function load(log_file, file_name) {
 
                         } else {
                             // Very recent param change, combine with latest set, this leaves gap between sets
-                            param_values[name] = value
+                            param_values[key] = value
                             param_values.start_time = time
 
                         }
                     }
-                    param_values[name] = value
+                    param_values[key] = value
                     break
                 }
             }
@@ -1706,17 +1968,18 @@ async function load(log_file, file_name) {
                                                                      Out: Array.from(log_msg[axis_prefix + "Out"].slice(batch.batch_start, batch.batch_end))})
 
                 } else {
-                    // Convert radians to degress
-                    const rad2deg = 180.0 / Math.PI
+                    // Read in and apply unit scale
                     PID_log_messages[i].sets[batch.param_set].push({ time: time.slice(batch.batch_start, batch.batch_end),
                                                                      sample_rate: batch.sample_rate,
-                                                                     Tar: array_scale(Array.from(log_msg.Tar.slice(batch.batch_start, batch.batch_end)), rad2deg),
-                                                                     Act: array_scale(Array.from(log_msg.Act.slice(batch.batch_start, batch.batch_end)), rad2deg),
-                                                                     Err: array_scale(Array.from(log_msg.Err.slice(batch.batch_start, batch.batch_end)), rad2deg),
+                                                                     Tar: array_scale(Array.from(log_msg.Tar.slice(batch.batch_start, batch.batch_end)), PID_log_messages[i].unitScale),
+                                                                     Act: array_scale(Array.from(log_msg.Act.slice(batch.batch_start, batch.batch_end)), PID_log_messages[i].unitScale),
+                                                                     Err: array_scale(Array.from(log_msg.Err.slice(batch.batch_start, batch.batch_end)), PID_log_messages[i].unitScale),
                                                                      P:   Array.from(log_msg.P.slice(batch.batch_start, batch.batch_end)),
                                                                      I:   Array.from(log_msg.I.slice(batch.batch_start, batch.batch_end)),
                                                                      D:   Array.from(log_msg.D.slice(batch.batch_start, batch.batch_end)),
-                                                                     FF:  Array.from(log_msg.FF.slice(batch.batch_start, batch.batch_end))})
+                                                                     FF:  Array.from(log_msg.FF.slice(batch.batch_start, batch.batch_end)),
+                                                                     DFF: ("DFF" in log_msg) ? Array.from(log_msg.DFF.slice(batch.batch_start, batch.batch_end)) : null,
+                    })
                 }
             }
 
@@ -1788,7 +2051,7 @@ async function load(log_file, file_name) {
                 const len = batch.P.length
                 batch.Out = new Array(len)
                 for (let i = 0; i<len; i++) {
-                    batch.Out[i] = batch.P[i] + batch.I[i] + batch.D[i] + batch.FF[i]
+                    batch.Out[i] = batch.P[i] + batch.I[i] + batch.D[i] + batch.FF[i] + (batch.DFF != null ? batch.DFF[i] : 0)
                 }
             }
         }
@@ -1886,10 +2149,10 @@ function populate_live_tuning_inputs() {
     const prefix = get_current_live_prefix();
     const names = get_PID_param_names(prefix);
     
-    const pValue = (live_param_cache[names.KP] || {}).value || 0;
-    const iValue = (live_param_cache[names.KI] || {}).value || 0;
-    const dValue = (live_param_cache[names.KD] || {}).value || 0;
-    const ffValue = (live_param_cache[names.FF] || {}).value || 0;
+    const pValue = (live_param_cache[names.KP.name] || {}).value || 0;
+    const iValue = (live_param_cache[names.KI.name] || {}).value || 0;
+    const dValue = (live_param_cache[names.KD.name] || {}).value || 0;
+    const ffValue = (live_param_cache[names.FF.name] || {}).value || 0;
 
     document.getElementById("live_p").value = pValue;
     document.getElementById("live_i").value = iValue;
@@ -1917,10 +2180,10 @@ async function write_live_tuning() {
     const ff = parseFloat(document.getElementById("live_ff").value);
 
     const changes = [];
-    if (p !== parseFloat(document.getElementById("live_p").dataset.orig)) changes.push({ name: names.KP, to: p });
-    if (i !== parseFloat(document.getElementById("live_i").dataset.orig)) changes.push({ name: names.KI, to: i });
-    if (d !== parseFloat(document.getElementById("live_d").dataset.orig)) changes.push({ name: names.KD, to: d });
-    if (ff !== parseFloat(document.getElementById("live_ff").dataset.orig)) changes.push({ name: names.FF, to: ff });
+    if (p !== parseFloat(document.getElementById("live_p").dataset.orig)) changes.push({ name: names.KP.name, to: p });
+    if (i !== parseFloat(document.getElementById("live_i").dataset.orig)) changes.push({ name: names.KI.name, to: i });
+    if (d !== parseFloat(document.getElementById("live_d").dataset.orig)) changes.push({ name: names.KD.name, to: d });
+    if (ff !== parseFloat(document.getElementById("live_ff").dataset.orig)) changes.push({ name: names.FF.name, to: ff });
 
     if (changes.length === 0) {
         alert("No changes detected.");

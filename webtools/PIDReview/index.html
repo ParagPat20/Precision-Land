@@ -32,6 +32,10 @@
   <p>Check a PID tune from a .bin log, compare flights, and try new gains on the drone.</p>
 </header>
 
+<div class="intro"><p>
+This tool takes a .bin log with RATE or PID messages and shows the time and frequency content of the rate controller target, response and output. To record the full set of PID components the <b>PID</b> bit of the <code>LOG_BITMASK</code> parameter must be set before flying. The <code>RATE</code> log message is enabled by default and can also be used by this tool. Here are <a href="https://github.com/ArduPilot/WebTools/blob/main/PIDReview/Readme.md">more details about this tool and how to use it</a>.
+</p></div>
+
 
 <table class="layout">
 <tr>
@@ -89,6 +93,12 @@
                         <input type="radio" id="type_PIQY" name="Axis" onchange="loading_call(setup_axis)">
                         <label for="type_PIQY">PIQY</label><br>
                     </td>
+                    <td>
+                        <input type="radio" id="type_PIDS" name="Axis" onchange="loading_call(setup_axis)">
+                        <label for="type_PIDS">PIDS</label><br>
+                        <input type="radio" id="type_PIDA" name="Axis" onchange="loading_call(setup_axis)">
+                        <label for="type_PIDA">PIDA</label><br>
+                    </td>
                 </table>
             </fieldset>
         </td>
@@ -138,13 +148,16 @@
 
                         <input type="checkbox" id="PIDX_FF" onchange="update_hidden(this)">
                         <label for="PIDX_FF">FF</label>
+
+                        <input type="checkbox" id="PIDX_DFF" onchange="update_hidden(this)">
+                        <label for="PIDX_DFF">D FF</label>
                     </fieldset>
                 </p>
                 <p>
                     <fieldset>
                         <legend ondblclick="update_hidden(this)">Output</legend>
                         <input type="checkbox" id="PIDX_Out" onchange="update_hidden(this)">
-                        <label for="PIDX_Out">PID + FF</label>
+                        <label for="PIDX_Out">PID + FF + D FF</label>
                     </fieldset>
                 </p>
                 Logging rate: <label id="FFT_infoA"></label> Hz<br><br>
@@ -235,6 +248,9 @@
 
             <input type="radio" id="Spec_FF" name="Spec" onchange="redraw_Spectrogram()">
             <label for="Spec_FF">FF</label>
+
+            <input type="radio" id="Spec_DFF" name="Spec" onchange="redraw_Spectrogram()">
+            <label for="Spec_DFF">D FF</label>
 
             <input type="radio" id="Spec_Out" name="Spec" onchange="redraw_Spectrogram()">
             <label for="Spec_Out">Output</label>

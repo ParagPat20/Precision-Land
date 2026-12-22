@@ -28,8 +28,10 @@ function get_version_and_board(log) {
 
         // Assume version does not change, just use first msg
         fw_string = VER.FWS[0]
-        fw_hash = VER.GH[0].toString(16).padStart(8, '0')
-        if (VER.APJ[0] != 0) {
+        if ("GH" in VER) {
+            fw_hash = VER.GH[0].toString(16).padStart(8, '0')
+        }
+        if (("APJ" in VER) && (VER.APJ[0] != 0)) {
             board_id = VER.APJ[0]
         }
         if ("BU" in VER) {
@@ -63,18 +65,22 @@ function get_version_and_board(log) {
                 // Check we have bracketed the messages we need
                 continue
             }
+            let types = []
+            for (const type of Object.keys(build_types)) {
+                types.push("(?:" + type + ")")
+            }
+            const regex = new RegExp("(" + types.join("|") + ").+\\((.+)\\)", 'g')
+            const found = regex.exec(MSG.Message[i])
+            if (found == null) {
+                continue
+            }
             if (fw_string == null) {
-                let types = []
-                for (const type of Object.keys(build_types)) {
-                    types.push("(?:" + type + ")")
-                }
-                const regex = new RegExp("(" + types.join("|") + ").+\\((.+)\\)", 'g')
-                const found = regex.exec(MSG.Message[i])
-                if (found == null) {
-                    continue
-                }
                 fw_string = found[0]
+            }
+            if (build_type == null) {
                 build_type = build_types[found[1]]
+            }
+            if (fw_hash == null) {
                 fw_hash = found[2]
             }
             os_string = MSG.Message[i+1]

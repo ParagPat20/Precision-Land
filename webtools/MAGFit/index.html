@@ -64,6 +64,19 @@ For best results use a flight log that covers as many orientations as possible. 
             </fieldset>
         </td>
         <td>
+            <fieldset>
+                <legend>Location
+                    <img id="TT" src="../images/question-circle.svg" style="width: 1em; vertical-align: -0.15em" 
+                    data-tippy-content='Location used to get the expected earth field from the World Magnetic Model. Filled in from the EKF origin or last position in the log, or from the AHRS_ORIGIN_LAT and AHRS_ORIGIN_LON parameters. If the log has no location, for example when flying without GPS, enter it here. The Calculate button must be clicked after any change of location.'
+                    data-tippy-maxWidth='750px'/>
+                </legend>
+                <label for="Lat">Latitude</label>
+                <input id="Lat" name="Lat" type="number" min="-90" max="90" step="any" onchange="set_need_calc(true)" style="width:110px"/><br><br>
+                <label for="Lng">Longitude</label>
+                <input id="Lng" name="Lng" type="number" min="-180" max="180" step="any" onchange="set_need_calc(true)" style="width:110px"/>
+            </fieldset>
+        </td>
+        <td>
             <fieldset id="ATTITUDE">
                 <legend>Attitude source
                     <img id="TT" src="../images/question-circle.svg" style="width: 1em; vertical-align: -0.15em" 

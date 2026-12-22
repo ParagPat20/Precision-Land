@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ArduPilot Hardware Report</title>
 <link rel="icon" href="../images/AP_favicon.png">
+<link rel="stylesheet" href="../Libraries/common.css">
 <script type="text/javascript" src="HardwareReport.js"></script>
 <script type="text/javascript" src="../Libraries/DecodeDevID.js"></script>
 <script type="text/javascript" src="../Libraries/FileSaver.js"></script>
@@ -46,6 +47,9 @@
 <h3 hidden>Flight Controller</h3>
 <p id="FC"></p>
 
+<h3 hidden>Vehicle</h3>
+<p id="VEHICLE"></p>
+
 <h3 hidden>Watchdog</h3>
 <p id="WDOG"></p>
 
@@ -72,6 +76,9 @@
 
 <h3 hidden>DroneCAN devices</h3>
 <p id="DroneCAN"></p>
+
+<h3 hidden>Servo Outputs</h3>
+<p id="OUTPUTS"></p>
 
 <h3 hidden>Download Parameters</h3>
 <div id="ParametersContent" hidden>
@@ -197,25 +204,49 @@
       <fieldset>
         <legend>Stream rates</legend>
         <input type="checkbox" id="param_stream_0">
-        <label for="param_stream_0">SR 0,</label>
+        <label for="param_stream_0">MAV 1,</label>
 
         <input type="checkbox" id="param_stream_1">
-        <label for="param_stream_1">SR 1,</label>
+        <label for="param_stream_1">MAV 2,</label>
 
         <input type="checkbox" id="param_stream_2">
-        <label for="param_stream_2">SR 2,</label>
+        <label for="param_stream_2">MAV 3,</label>
 
         <input type="checkbox" id="param_stream_3">
-        <label for="param_stream_3">SR 3,</label>
+        <label for="param_stream_3">MAV 4,</label>
 
         <input type="checkbox" id="param_stream_4">
-        <label for="param_stream_4">SR 4,</label>
+        <label for="param_stream_4">MAV 5,</label>
 
         <input type="checkbox" id="param_stream_5">
-        <label for="param_stream_5">SR 5,</label>
+        <label for="param_stream_5">MAV 6,</label>
 
         <input type="checkbox" id="param_stream_6">
-        <label for="param_stream_6">SR 6</label>
+        <label for="param_stream_6">MAV 7</label>
+      </fieldset>
+
+      <fieldset>
+        <legend>OSD</legend>
+        <input type="checkbox" id="param_osd_general">
+        <label for="param_osd_general">General,</label>
+
+        <input type="checkbox" id="param_osd_screen_1">
+        <label for="param_osd_screen_1">Screen 1,</label>
+
+        <input type="checkbox" id="param_osd_screen_2">
+        <label for="param_osd_screen_2">Screen 2,</label>
+
+        <input type="checkbox" id="param_osd_screen_3">
+        <label for="param_osd_screen_3">Screen 3,</label>
+
+        <input type="checkbox" id="param_osd_screen_4">
+        <label for="param_osd_screen_4">Screen 4,</label>
+
+        <input type="checkbox" id="param_osd_param_screen_1">
+        <label for="param_osd_param_screen_1">Param 1,</label>
+
+        <input type="checkbox" id="param_osd_param_screen_2">
+        <label for="param_osd_param_screen_2">Param 2</label>
       </fieldset>
     </form>
 
