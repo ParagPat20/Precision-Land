@@ -1299,6 +1299,9 @@ function redraw_step_inner(log_index) {
     // True if there is at least one step estimate
     let have_steps = false
 
+    // Largest target in the analysis time, to explain a missing estimate
+    let largest_target = 0
+
     // For each data set
     for (let j = 0; j < num_sets; j++) {
         if (PID.sets[j] == null) {
@@ -1324,6 +1327,8 @@ function redraw_step_inner(log_index) {
             const end_index = find_end_index(fft_time)+1
 
             for (let k=start_index;k<end_index;k++) {
+
+                largest_target = Math.max(largest_target, FFT_res.TarMax[k])
 
                 // Skip any window with low input amplitude
                 // 20 deg/s threshold
@@ -1407,9 +1412,10 @@ function redraw_step_inner(log_index) {
     // Explain an empty plot, the threshold is in the units of the axis
     let note = document.getElementById("step_note_" + log_index)
     note.hidden = have_steps
-    note.textContent = "No step response: not enough of the analysis time has a target above 20 " + PID.units + "."
+    note.textContent = "No step response for this flight: it needs a target of at least 20 " + PID.units +
+        ", and the largest here is " + largest_target.toFixed(1) + "."
     if (PID.units == "deg /s") {
-        note.textContent += " Select a section with some sharp stick inputs."
+        note.textContent += " Choose a time or a flight with sharp stick inputs on this axis."
     }
 
     step_plot.layout.yaxis.range = [0, 2]

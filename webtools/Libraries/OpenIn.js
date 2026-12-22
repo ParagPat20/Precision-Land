@@ -25,6 +25,10 @@ function get_open_in(get_file_fun) {
         return pid_log.some(item => msgs.includes(item));
     }
 
+    function enable_analytic_tune(msgs) {
+        return msgs.includes("SIDD")
+    }
+
     // If not provided with list of available messages allow all tools
     function enable_all(msgs) {
         return msgs == null
@@ -34,7 +38,8 @@ function get_open_in(get_file_fun) {
                           { name:"Hardware Report", path:"../HardwareReport",                hook_load:true,  enable: (msgs) => { return enable_all(msgs) || enable_hardware_report(msgs)} },
                           { name:"Filter Review",   path:"../FilterReview",                  hook_load:true,  enable: (msgs) => { return enable_all(msgs) || enable_filter_review(msgs)} },
                           { name:"MAGFit",          path:"../MAGFit",                        hook_load:true,  enable: (msgs) => { return enable_all(msgs) || enable_magfit(msgs)} },
-                          { name:"PID Review",      path:"../PIDReview",                     hook_load:true,  enable: (msgs) => { return enable_all(msgs) || enable_pid_review(msgs)} }]
+                          { name:"PID Review",      path:"../PIDReview",                     hook_load:true,  enable: (msgs) => { return enable_all(msgs) || enable_pid_review(msgs)} },
+                          { name:"Analytic Tune",   path:"../AnalyticTune",                  hook_load:true,  enable: (msgs) => { return enable_all(msgs) || enable_analytic_tune(msgs)} }]
 
     // Get own path
     const path_segments = window.location.pathname.split('/');
