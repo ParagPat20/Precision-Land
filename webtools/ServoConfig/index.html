@@ -504,6 +504,46 @@ function renderStatus(data) {
   renderConfigTable(data.sequence_config || {});
 }
 
+// Targets the user has typed or dragged but not sent yet, by servo id. The live position must not overwrite them.
+const editedTargets = {};
+
+function editTarget(sid, value) {
+  editedTargets[sid] = value;
+  const slider = document.getElementById(`slider_${sid}`), num = document.getElementById(`num_${sid}`);
+  if (num.value !== value) num.value = value;
+  if (value !== "" && slider.value !== value) slider.value = value;
+}
+
+function leaveTarget(sid) {
+  if (editedTargets[sid] === "") delete editedTargets[sid];   // emptied box: follow the live position again
+}
+
+// Refresh the cards in place. Only parts that changed are replaced, so typing, dragging a slider
+// and clicking a button are not interrupted by the 1 s refresh.
+function updateServoCards(container, html) {
+  const fresh = document.createElement("template");
+  fresh.innerHTML = html;
+  const next = [...fresh.content.children], now = [...container.children];
+  if (now.length !== next.length || next.some((c, i) => c.dataset.sid !== now[i].dataset.sid || c.children.length !== now[i].children.length)) {
+    container.innerHTML = html;
+    return;
+  }
+  next.forEach((card, i) => {
+    now[i].className = card.className;
+    [...card.children].forEach((part, k) => {
+      const old = now[i].children[k];
+      if (!part.classList.contains("control-row")) {
+        if (!old.isEqualNode(part)) old.replaceWith(part);
+        return;
+      }
+      if (editedTargets[card.dataset.sid] !== undefined) return;
+      const from = part.querySelectorAll("input"), to = old.querySelectorAll("input");
+      if ([...to].includes(document.activeElement) && document.activeElement.type === "number") return;
+      from.forEach((el, j) => { to[j].value = el.value; });
+    });
+  });
+}
+
 function renderServoCards(data) {
   const container = document.getElementById("servo_cards_container");
   const servos = (data.servos || []);
@@ -524,7 +564,7 @@ function renderServoCards(data) {
     4: "Latch 2 (Aux Latch)"
   };
 
-  container.innerHTML = servos.map(s => {
+  updateServoCards(container, servos.map(s => {
     const isST = (s.model === "ST3215" || s.id <= 2);
     const maxLimit = isST ? 4095 : 1023;
     const pos = s.position != null ? s.position : "--";
@@ -533,6 +573,7 @@ function renderServoCards(data) {
     const role = roleNames[s.id] || "Servo " + s.id;
     const isOnline = s.ok && s.position != null;
     const torqueOn = s.torque === 1;
+    const target = editedTargets[s.id] !== undefined ? editedTargets[s.id] : (s.position || 0);
 
     // Associated sequence targets
     const lkKey = s.id === 1 ? 'st1_pos' : (s.id === 2 ? 'st2_pos' : (s.id === 3 ? 'sc3_pos' : 'sc4_pos'));
@@ -541,7 +582,7 @@ function renderServoCards(data) {
     const unVal = seq.unlock ? seq.unlock[unKey] : "--";
 
     return `
-    <div class="servo-card ${isOnline ? '' : 'offline'}">
+    <div class="servo-card ${isOnline ? '' : 'offline'}" data-sid="${s.id}">
       <div class="card-header">
         <div>
           <div class="servo-title">Servo ID ${s.id}: ${escapeHtml(role)}</div>
@@ -600,10 +641,10 @@ function renderServoCards(data) {
 
       <!-- Slider & Go -->
       <div class="control-row">
-        <input type="range" id="slider_${s.id}" min="0" max="${maxLimit}" value="${s.position || 0}" 
-               oninput="document.getElementById('num_${s.id}').value = this.value">
-        <input type="number" id="num_${s.id}" min="0" max="${maxLimit}" value="${s.position || 0}"
-               oninput="document.getElementById('slider_${s.id}').value = this.value">
+        <input type="range" id="slider_${s.id}" min="0" max="${maxLimit}" value="${target}"
+               aria-label="Servo ${s.id} target" oninput="editTarget(${s.id}, this.value)">
+        <input type="number" id="num_${s.id}" min="0" max="${maxLimit}" value="${target}"
+               aria-label="Servo ${s.id} target" oninput="editTarget(${s.id}, this.value)" onblur="leaveTarget(${s.id})">
         <button class="btn-primary btn-sm" onclick="moveServoDirect(${s.id})">Go</button>
       </div>
 
@@ -626,7 +667,7 @@ function renderServoCards(data) {
       <div style="font-size:0.87rem; color:var(--muted); margin-top:4px;">SC09 cannot store a zero.</div>`}
     </div>
     `;
-  }).join("");
+  }).join(""));
 }
 
 function renderConfigTable(cfg) {
@@ -640,6 +681,19 @@ function renderConfigTable(cfg) {
     { id: 3, role: "Servo 3 (Latch 1 - Kadi Lock)", type: "SC09 (0-1023)", lkKey: "sc3_pos", unKey: "sc3_pos", spdKey: "sc_speed" },
     { id: 4, role: "Servo 4 (Latch 2 - Aux Latch)", type: "SC09 (0-1023)", lkKey: "sc4_pos", unKey: "sc4_pos", spdKey: "sc_speed" },
   ];
+
+  // Already drawn: update the live column, and a field only when its saved value changed, so typing survives.
+  if (document.getElementById("tbl_live_1")) {
+    rows.forEach(r => {
+      const live = ((currentStatus && currentStatus.servos) || []).find(s => s.id === r.id);
+      document.getElementById(`tbl_live_${r.id}`).textContent = live && live.position != null ? live.position : "--";
+      [["lk", lk[r.lkKey]], ["un", un[r.unKey]], ["spd", lk[r.spdKey]]].forEach(([k, saved]) => {
+        const el = document.getElementById(`tbl_${k}_${r.id}`);
+        if (saved != null && el.defaultValue !== String(saved)) { el.defaultValue = saved; el.value = saved; }
+      });
+    });
+    return;
+  }
 
   tbody.innerHTML = rows.map(r => {
     const liveServo = (currentStatus && currentStatus.servos) ? currentStatus.servos.find(s => s.id === r.id) : null;
@@ -728,6 +782,7 @@ async function setServoZero(sid) {
   try {
     if (droneModeActive) await apiPost("pause_drone_mode");
     const res = await apiPost("set_zero", { id: sid });
+    delete editedTargets[sid];
     log(`[ZERO] Winch ${sid}: ${res.before} now reads ${res.position}. Lock ${res.lock}, unlock ${res.unlock}. Jog it open and press Set Unlock if that is not right.`, "ok");
   } catch(e) {}
   await fetchStatus();
@@ -736,6 +791,7 @@ async function setServoZero(sid) {
 async function jogServo(sid, delta) {
   try {
     const res = await apiPost("jog", { id: sid, delta: delta });
+    delete editedTargets[sid];
     log(`Jogged Servo ${sid} by ${delta > 0 ? '+' : ''}${delta} -> New Pos: ${res.position}`, "ok");
     setTimeout(fetchStatus, 150);
   } catch(e) {}
@@ -747,6 +803,7 @@ async function moveServoDirect(sid) {
   if (isNaN(target)) return;
   try {
     await apiPost("move", { id: sid, position: target, speed: 2000, acc: 50 });
+    delete editedTargets[sid];
     log(`Moving Servo ${sid} directly to ${target}...`, "ok");
     setTimeout(fetchStatus, 250);
   } catch(e) {}
@@ -855,6 +912,7 @@ async function saveSequenceConfigFromTable() {
 }
 
 async function reloadSequenceConfig() {
+  document.getElementById("sequence_config_tbody").innerHTML = "";   // drop unsaved edits
   await fetchStatus();
   log("Reloaded sequence configuration from server.", "info");
 }
