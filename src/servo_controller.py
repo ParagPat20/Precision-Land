@@ -99,6 +99,12 @@ DEFAULT_SEQUENCE_CONFIG = {
     }
 }
 
+# "Set Zero": what a winch encoder reads with the lid closed. Not 0 itself: one tick below 0
+# reads 4095, and the winch would then drive almost a full turn the wrong way. The gap leaves room
+# for closing a little past the lock position.
+LID_ZERO_LOW = 300      # winch that counts up while opening
+LID_ZERO_HIGH = 3795    # winch that counts down while opening
+
 # Absolute Physical Mechanical Limits to prevent over-travel
 SERVO_LIMITS = {
     1: (0, 4095),   # Servo 1 (ST3215 Dual Lid 1)
@@ -590,7 +596,6 @@ class ServoController:
                     if is_sts:
                         sid_min = self.st_config.get("min", 0)
                         sid_max = self.st_config.get("max", 4095)
-                        home_offset = self.st_config.get("home", 0)
                     else:
                         sc_cfg = self.sc09_configs.get(sid, {"min": 0, "max": 1023})
                         sid_min = sc_cfg.get("min", 0)
@@ -598,11 +603,11 @@ class ServoController:
 
                     # Writing EEPROM needs torque off. Only do it when the stored limits
                     # differ: a restart (even in flight) must never let a loaded latch go limp.
-                    ofs_raw = handler.sts_toscs(home_offset, 11) if is_sts else None
+                    # The zero offset (STS_OFS_L) belongs to set_zero_position and stays as stored:
+                    # rewriting it here would undo the zero on every restart.
                     needs_eeprom = (
                         self._read2(sid, min_addr) != sid_min
                         or self._read2(sid, max_addr) != sid_max
-                        or (is_sts and self._read2(sid, STS_OFS_L) != ofs_raw)
                     )
 
                     if not needs_eeprom:
@@ -619,11 +624,6 @@ class ServoController:
                         if not self._write2(sid, max_addr, sid_max, "write max angle"):
                             self._lock_eprom(sid)
                             continue
-
-                        if is_sts:
-                            if not self._write2(sid, STS_OFS_L, ofs_raw, "write home offset"):
-                                self._lock_eprom(sid)
-                                continue
 
                         time.sleep(0.05)
                         if not self._lock_eprom(sid):
@@ -841,6 +841,80 @@ class ServoController:
                 move = self.move_servo(item, self._home_position_for(item))
                 results.append({"ok": move.get("ok", False), "id": item, "home": self._home_position_for(item), "move": move})
         return {"ok": all(item.get("ok") for item in results), "results": results}
+
+    def set_zero_position(self, sid):
+        """
+        Call with the lid closed. Stores a zero offset in the ST3215 so that this position reads
+        LID_ZERO_LOW or LID_ZERO_HIGH and the whole lid travel stays inside one encoder turn.
+        The motor does not move. The lock target becomes this position and the unlock target
+        keeps its old distance from it.
+        """
+        sid = int(sid)
+        if not self.connected:
+            return {"ok": False, "error": "not connected"}
+        if not self._is_st3215(sid):
+            return {"ok": False, "id": sid, "error": "Only the ST3215 winches (ID 1 and 2) can store a zero"}
+        if self.vehicle is not None and getattr(self.vehicle, "armed", False):
+            return {"ok": False, "id": sid, "error": "Drone is armed: zero not changed"}
+        if not self._sequence_lock.acquire(blocking=False):
+            return {"ok": False, "id": sid, "error": "A lock or unlock sequence is running"}
+        try:
+            cfg = self.load_sequence_config()
+            key = f"st{sid}_pos"
+            travel = int(cfg["unlock"][key]) - int(cfg["lock"][key])
+            want = LID_ZERO_LOW if travel >= 0 else LID_ZERO_HIGH
+            with self._io_lock:
+                handler = self._handler_for(sid)
+                before, result, error = handler.ReadPos(sid)
+                ofs_old_raw = self._read2(sid, STS_OFS_L)
+                torque = self._read1(sid, STS_TORQUE_ENABLE)
+                moving = self._read1(sid, STS_MOVING)
+                if not self._result_ok(sid, "read position", result, error, handler) or None in (ofs_old_raw, torque, moving):
+                    return {"ok": False, "id": sid, "error": f"Could not read servo {sid}: zero not changed"}
+                if moving:
+                    return {"ok": False, "id": sid, "error": f"Servo {sid} is moving: zero not changed"}
+                # reading = shaft - offset, within one turn of 4096; the register holds +-2047
+                offset = (before + handler.sts_tohost(ofs_old_raw, 11) - want + 2048) % 4096 - 2048
+                offset = max(-2047, offset)
+
+                def store(raw):
+                    if not self._write1(sid, STS_TORQUE_ENABLE, 0, "disable torque") or not self._unlock_eprom(sid):
+                        return None
+                    ok = self._write2(sid, STS_OFS_L, raw, "write zero offset")
+                    time.sleep(0.1)
+                    ok = self._lock_eprom(sid) and ok
+                    time.sleep(0.05)
+                    pos, res, err = handler.ReadPos(sid)
+                    return pos if ok and self._result_ok(sid, "read position", res, err, handler) else None
+
+                after = store(handler.sts_toscs(offset, 11))
+                good = after is not None and abs(after - want) <= 20
+                if not good:
+                    after = store(ofs_old_raw)
+                # The old goal now points somewhere else. Overwrite it before torque can come back on.
+                goal_ok = False
+                if after is not None:
+                    result, error = handler.WritePosEx(sid, self._clamp_position(sid, after), 300, 20)
+                    goal_ok = self._result_ok(sid, "set goal to live position", result, error, handler)
+                self._write1(sid, STS_TORQUE_ENABLE, 1 if torque and goal_ok else 0, "restore torque")
+            if not good:
+                return {"ok": False, "id": sid, "error": f"Servo {sid} did not accept the new zero (it now reads {after})"}
+
+            cfg["lock"][key] = after
+            cfg["unlock"][key] = self._clamp_position(sid, after + travel)
+            self.save_sequence_config(cfg)
+            print(f"[SERVO] ID {sid} zero set: {before} -> {after} (offset {offset}). "
+                  f"Lock={after}, unlock={cfg['unlock'][key]}")
+            return {"ok": goal_ok, "id": sid, "before": before, "position": after, "offset": offset,
+                    "lock": after, "unlock": cfg["unlock"][key],
+                    **({} if goal_ok else {"error": "Zero stored, but the goal was not: torque left off"})}
+        except Exception as e:
+            if self.portHandler:
+                self.portHandler.is_using = False
+            print(f"[SERVO] Error setting zero of ID {sid}: {e}")
+            return {"ok": False, "id": sid, "error": str(e)}
+        finally:
+            self._sequence_lock.release()
 
     def read_status(self, sid=None):
         ids = self._servo_ids() if sid in (None, "all") else [int(sid)]

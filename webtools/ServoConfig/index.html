@@ -618,6 +618,12 @@ function renderServoCards(data) {
           <button class="btn-sm btn-success" onclick="setSingleTargetFromLive(${s.id}, 'unlock')" title="Current Unlock Pos: ${unVal}">Set Unlock</button>
         </div>
       </div>
+      ${s.id <= 2 ? `
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-top:4px;">
+        <button class="btn-sm" onclick="setServoZero(${s.id})" title="With the lid closed: makes this position the start of the travel, so it never crosses from 4095 to 0">Set Zero (lid closed)</button>
+        <span style="font-size:0.87rem; color:var(--muted);">Stored offset: ${s.home_offset != null ? s.home_offset : '--'}</span>
+      </div>` : `
+      <div style="font-size:0.87rem; color:var(--muted); margin-top:4px;">SC09 cannot store a zero.</div>`}
     </div>
     `;
   }).join("");
@@ -715,6 +721,16 @@ async function setSingleTargetFromLive(sid, seqType) {
     log(`Set Servo ${sid} live pos (${pos}) to ${seqType.toUpperCase()} sequence!`, "ok");
     await fetchStatus();
   } catch(e) {}
+}
+
+async function setServoZero(sid) {
+  if (!confirm(`Set the zero of winch ${sid}?\n\n1. The lid must be fully closed and the belt snug.\n2. Hold the lid: the motor lets go for a moment.\n\nThe lock position becomes this position. The unlock position keeps the same distance from it, so check it afterwards.`)) return;
+  try {
+    if (droneModeActive) await apiPost("pause_drone_mode");
+    const res = await apiPost("set_zero", { id: sid });
+    log(`[ZERO] Winch ${sid}: ${res.before} now reads ${res.position}. Lock ${res.lock}, unlock ${res.unlock}. Jog it open and press Set Unlock if that is not right.`, "ok");
+  } catch(e) {}
+  await fetchStatus();
 }
 
 async function jogServo(sid, delta) {

@@ -415,6 +415,10 @@ class FlightControllerLogService:
         if action == "capture_live":
             seq = body.get("sequence", "lock")
             return self.servo_controller.capture_live_as_sequence(seq)
+        if action == "set_zero":
+            if sid in (None, "all"):
+                raise ValueError("set_zero requires a specific servo id")
+            return self.servo_controller.set_zero_position(sid)
         if action == "save_sequence_config":
             cfg = body.get("config", {})
             return self.servo_controller.save_sequence_config(cfg)
