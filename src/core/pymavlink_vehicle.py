@@ -99,7 +99,7 @@ class MavlinkVehicle:
         self.battery = BatteryInfo()
         self.channels = {}
         self.servo_7_pwm = 1000
-        self.servo_15_pwm = 1000
+        self.servo_15_pwm = 0   # 0 = no weight reported yet (1000 is a real reading: no parcel)
         self.servo_16_pwm = 1000
         self.current_waypoint = 0
         self.last_waypoint_reached = -1
@@ -555,7 +555,7 @@ class MavlinkVehicle:
 
                 elif msg_type == 'SERVO_OUTPUT_RAW':
                     self.servo_7_pwm = getattr(msg, 'servo7_raw', 1000)
-                    self.servo_15_pwm = getattr(msg, 'servo15_raw', 1000)
+                    self.servo_15_pwm = getattr(msg, 'servo15_raw', 0)
                     self.servo_16_pwm = getattr(msg, 'servo16_raw', 1000)
 
                 elif msg_type == 'MISSION_CURRENT':

@@ -586,11 +586,20 @@ PARAM_DEFINITIONS: List[Dict[str, Any]] = [
     {
         "name": "DRONE_DRY_WEIGHT_KG",
         "category": "MAVLink & Telemetry",
-        "default": 5.5,
+        "default": 8.5,
         "type": "float",
         "unit": "kg",
         "env_var": "JECH_DRONE_DRY_WEIGHT",
-        "description": "Empty dry weight of the hexacopter in kilograms used for battery endurance and payload calculations."
+        "description": "Weight of the drone with battery and no parcel. Added to the dock's parcel weight to show the total. The app's own value wins when a mission sends one."
+    },
+    {
+        "name": "MAX_PARCEL_WEIGHT_KG",
+        "category": "MAVLink & Telemetry",
+        "default": 3.5,
+        "type": "float",
+        "unit": "kg",
+        "env_var": "JECH_MAX_PARCEL_WEIGHT",
+        "description": "Heaviest parcel allowed for a dock mission. The dock scale must be tared with the empty drone on it. Must be below 10 kg, the most the scale can report."
     },
     {
         "name": "USE_DOCK_INTERLOCK",

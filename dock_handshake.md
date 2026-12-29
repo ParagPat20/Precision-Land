@@ -29,6 +29,11 @@ This document describes the two-way communications architecture between the auto
 
 ## 🎛️ Handshake Channels & Math Mapping
 
+> **Changed 2026-12-29.** The channels in use are **15** (weight), **16** (mission status) and **7** (dock released); the text below still says 18 and 19.
+> The dock is now tared with the empty drone on it, so channel 15 is the **parcel weight only**: 1000 = 0 kg, 1150 = 1.5 kg, 2000 = 10 kg or more.
+> The Pi clears channel 15 before each dock mission and waits for the dock to write it again, so an old value is never used. It refuses takeoff with no reading, at 2000, or above `MAX_PARCEL_WEIGHT_KG`.
+> The weight tables and the 1400 / 1850 limits below are the old scheme. The code is in `src/core/dock_weight.py`.
+
 ### 1. Servo 18 (Dock ➔ Drone: Total Scale Weight Channel)
 Instead of a simple binary flag, the Dock maps the total measured load cell weight (which includes the drone itself) **directly to a linear PWM value** on Servo 18. This allows the RPi to decode the exact weight in real-time.
 

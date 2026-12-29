@@ -105,6 +105,7 @@ from rtsp_streamer import RTSPStreamer
 from link_stats import LinkStats
 from pi_thermal import PiThermalMonitor
 from core.config_manager import config_manager
+from core import dock_weight
 
 # Backoff configuration for Firebase reconnections
 FIREBASE_INITIAL_BACKOFF = 5  # seconds
@@ -136,7 +137,7 @@ firebase_initialized = False
 abort_event = threading.Event()  # Global abort flag to stop mission execution
 active_mission_ref = None  # Reference to current mission command in Firebase
 mission_active_event = threading.Event()  # Track if a mission is currently active (IN_PROGRESS)
-drone_dry_weight = 5.5  # Global drone dry weight configuration (default: 5.5 kg)
+drone_dry_weight = float(config_manager.get("DRONE_DRY_WEIGHT_KG", 8.5))  # Drone with battery, no parcel
 use_dock = False  # Global config to bypass dock interlock when false
 latest_battery_voltage = 0.0
 latest_battery_current = 0.0
@@ -398,13 +399,10 @@ def build_telemetry_payload():
         if vehicle.battery.level is not None:
             batt_remaining = int(vehicle.battery.level)
 
-    # Decode weight from vehicle Servo 15
-    servo_15_pwm = getattr(vehicle, 'servo_15_pwm', 1000)
-    total_weight = 0.0
-    cargo_weight = 0.0
-    if servo_15_pwm >= 1400:
-        total_weight = (servo_15_pwm - 1000) / 100.0
-        cargo_weight = max(0.0, total_weight - drone_dry_weight)
+    # Servo 15 carries the parcel weight only; both stay 0 while the dock is not reporting
+    parcel = dock_weight.parcel_weight_kg(getattr(vehicle, 'servo_15_pwm', 0))
+    cargo_weight = parcel or 0.0
+    total_weight = 0.0 if parcel is None else drone_dry_weight + parcel
 
     payload = {
         'heading': float(vehicle.heading) if vehicle.heading is not None else 0.0,
@@ -551,49 +549,35 @@ def execute_mission_logic(mission_items, cmd_ref):
 
         # --- Virtual Handshake Mux Interlock Protocol (Servo 15 / 16 Mux) ---
         if use_dock:
-            # 1. Lock the handshake loop (Signal active flight state)
+            # 1. Get a live parcel weight (the scale is tared with the empty drone on the dock)
+            print("[HANDSHAKE] Reading the parcel weight from the Dock (Servo 15)...")
+            weight_pwm = dock_weight.read_fresh_pwm(vehicle)
+
+            # 2. Lock the handshake loop (Signal active flight state)
             print("[HANDSHAKE] Locking Dock weight flag (Servo 16 = 2000)...")
             vehicle.set_servo(16, 2000)
             time.sleep(1.0) # Allow Dock to detect lock and freeze Servo 15
 
-            # 2. Fetch and decode frozen weight from Servo 15
-            frozen_pwm = getattr(vehicle, 'servo_15_pwm', 1000)
-            print(f"[HANDSHAKE] Frozen Servo 15 PWM: {frozen_pwm}")
-
-            # 3. Enforce Disconnection / Empty Safety check (under 1400 PWM = Disconnected/Failsafe)
-            if frozen_pwm < 1400:
-                print(f"[SAFETY] Takeoff REJECTED: Dock disconnected or uninitialized! (PWM: {frozen_pwm} < 1400)")
-                cmd_ref.update({
-                    'status': 'FAILED',
-                    'error': f'Takeoff blocked: Dock disconnected or scale reading uninitialized (PWM: {frozen_pwm} < 1400)'
-                })
+            # 3. No reading, scale at its maximum, or parcel too heavy: do not take off
+            max_parcel = float(config_manager.get("MAX_PARCEL_WEIGHT_KG", 3.5))
+            blocked = dock_weight.takeoff_block_reason(weight_pwm, max_parcel)
+            if blocked:
+                print(f"[SAFETY] Takeoff REJECTED: {blocked}")
+                cmd_ref.update({'status': 'FAILED', 'error': f'Takeoff blocked: {blocked}'})
                 # Release the lock so Dock can update again
                 buzz('MISSION_FAILED')
                 vehicle.set_servo(16, 1000)
                 return False
 
-            # 4. Decode Total Measured Weight & Cargo Payload Weight
-            total_weight = (frozen_pwm - 1000) / 100.0
-            cargo_weight = max(0.0, total_weight - drone_dry_weight) # Dynamic drone dry weight
-            print(f"[HANDSHAKE] Scale Measured Total Weight: {total_weight:.2f} kg | Cargo Payload Weight: {cargo_weight:.2f} kg")
+            cargo_weight = dock_weight.parcel_weight_kg(weight_pwm)
+            total_weight = drone_dry_weight + cargo_weight
+            print(f"[HANDSHAKE] Parcel: {cargo_weight:.2f} kg (limit {max_parcel:.2f}) | With drone: {total_weight:.2f} kg")
 
-            # 5. Save weight details to Firebase command payload so it syncs to App telemetry
+            # 4. Save weight details to Firebase command payload so it syncs to App telemetry
             cmd_ref.update({
                 'payload/total_measured_weight': total_weight,
                 'payload/cargo_payload_weight': cargo_weight
             })
-
-            # 6. Enforce Overweight Safety Check (Max 8.5kg total scale weight)
-            if total_weight > 8.5:
-                print(f"[SAFETY] Takeoff REJECTED: Overweight scale load ({total_weight:.2f}kg > 8.5kg limit)!")
-                cmd_ref.update({
-                    'status': 'FAILED',
-                    'error': f'Takeoff blocked: Scale measured total weight ({total_weight:.2f}kg) exceeds 8.5kg safety limit'
-                })
-                # Release the lock so Dock can update again
-                buzz('MISSION_FAILED')
-                vehicle.set_servo(16, 1000)
-                return False
 
             print("[SAFETY] Weight is safe. Proceeding to flight operations...")
         else:
@@ -855,11 +839,11 @@ def _run_mission_thread(command):
     global drone_dry_weight, use_dock
     print(f"[FIREBASE DEBUG] [{threading.current_thread().name}] Processing Mission {cmd_id}")
     payload = command.get('payload', {})
-    raw_dry_weight = payload.get('drone_dry_weight', payload.get('DRONE_DRY_WEIGHT', 5.5))
+    raw_dry_weight = payload.get('drone_dry_weight', payload.get('DRONE_DRY_WEIGHT', config_manager.get("DRONE_DRY_WEIGHT_KG", 8.5)))
     try:
         drone_dry_weight = float(raw_dry_weight)
     except (ValueError, TypeError):
-        drone_dry_weight = 5.5
+        drone_dry_weight = 8.5
 
     raw_dock = payload.get('use_dock', payload.get('USE_DOCK', False))
     if isinstance(raw_dock, str):
