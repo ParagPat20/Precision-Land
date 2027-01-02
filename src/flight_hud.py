@@ -5,7 +5,10 @@ Classic FPV look: outlined text and scales straight on the picture, no boxes.
 - Top: compass tape with the heading and an H where home is; arrow and distance to home below it.
 - Top left: flight mode, battery, current, mAh used, learned hover throttle.
 - Top right: armed time, waypoint, satellites, vibration.
-- Sides: speed tape (left), height tape with climb rate (right). Middle: level line.
+- Sides: speed tape (left), height tape with climb rate (right).
+- Middle, for a camera that looks straight down with the nose up in the picture: a cross where the
+  camera points, a ring on the ground directly below the drone (it moves away from the cross when
+  the drone leans) and an arrow from it showing which way the drone moves over the ground.
 - Bottom: 60 s graphs of height, throttle, current and battery, then the landing marker and link lines.
 - Above the graphs: warnings from the flight controller (red) and mission steps (white).
 
@@ -43,7 +46,9 @@ MESSAGE_S = 5.0
 SHOWN_INFO = ("Mission:", "PrecLand:", "Reached")   # flight steps worth showing; other info is noise
 HOVER_PARAM = "MOT_THST_HOVER"    # the flight controller keeps learning it in the air
 HOVER_ASK_S = 5.0
-PX_PER_DEG = 7.0                  # level line movement per degree of pitch, at BASE_W
+FOCAL_PX = 934.0                  # from the calibration of this camera (opencv/cameraMatrix_imx500_1280x720.txt), at BASE_W
+MOVE_PX = 28.0                    # arrow length per m/s, at BASE_W
+MOVE_MIN, MOVE_MAX_PX = 0.3, 170.0
 
 
 def _fmt(value, spec, unit=""):
@@ -142,7 +147,7 @@ class FlightHud:
         self._history = deque()      # (time, height, throttle, current, volts)
         self._message = None         # (time, text, is a warning)
         self._next_hover_ask = 0.0
-        self._level = None           # smoothed (roll, pitch) for the level line
+        self._glide = None           # smoothed (roll, pitch, forward m/s, right m/s)
         self._panels = {}
         self._message_panel = None   # (text, panel)
         self._size = None
@@ -182,6 +187,10 @@ class FlightHud:
                 self._put("position", (msg.lat / 1e7, msg.lon / 1e7))
             if msg.hdg != 65535:
                 self._put("heading", msg.hdg / 100.0)
+                h = math.radians(msg.hdg / 100.0)
+                north, east = msg.vx / 100.0, msg.vy / 100.0
+                self._put("moving", (north * math.cos(h) + east * math.sin(h),
+                                     east * math.cos(h) - north * math.sin(h)))
         elif name == "ATTITUDE":
             self._put("attitude", (msg.roll, msg.pitch))
             tilt = math.cos(msg.roll) * math.cos(msg.pitch)
@@ -283,7 +292,7 @@ class FlightHud:
     # ---- drawing (all places in BASE_W units; H is the picture height in them) ----
     def _build(self, width, height, k):
         H = height / k
-        mid = H * 0.47
+        mid = H * 0.5
         self._panels = {
             "left": Panel(18, 12, 190, 176, k),
             "right": Panel(BASE_W - 168, 12, 160, 142, k),
@@ -367,7 +376,7 @@ class FlightHud:
             for deg in range(0, 360, 15):
                 off = (deg - heading + 180.0) % 360.0 - 180.0
                 x = mid + off * px_per_deg
-                if abs(off) > 48 or abs(x - mid) < 50:
+                if abs(off) > 48 or abs(x - mid) < 58:
                     continue
                 big = deg % 30 == 0
                 ticks.append(np.int32(np.array([[x, 6], [x, 24 if big else 15]]) * panel.k))
@@ -438,41 +447,52 @@ class FlightHud:
             self._message_panel = ((text, warning), panel)
         return self._message_panel[1]
 
-    def _draw_level_line(self, frame, k):
-        now_level = self._get("attitude")
-        if now_level is None:
-            self._level = None
-            return
-        # Telemetry comes at 4 Hz: glide towards it so the line does not jump.
-        if self._level is None:
-            self._level = now_level
-        else:
-            self._level = tuple(old + 0.35 * (new - old) for old, new in zip(self._level, now_level))
-        roll, pitch = self._level
-        h, w = frame.shape[:2]
-        mid = np.array([w / 2.0, h * 0.47])
-        along = np.array([math.cos(roll), -math.sin(roll)])     # roll right: right end goes up
-        down = np.array([math.sin(roll), math.cos(roll)])
-        lines = []
-        for mark in (-10, 0, 10):
-            drop = (math.degrees(pitch) - mark) * PX_PER_DEG * k    # nose up: line goes down
-            if abs(drop) > 150 * k:
-                continue
-            at = mid + down * drop
-            inner, outer = (45 * k, 200 * k) if mark == 0 else (45 * k, 85 * k)
-            for side in (-1, 1):
-                lines.append(np.int32([at + along * side * inner, at + along * side * outer]))
-        # Fixed drone symbol in the middle.
-        x, y, s = int(mid[0]), int(mid[1]), int(16 * k)
-        lines.append(np.int32([[x - 2 * s, y], [x - s, y], [x, y + s], [x + s, y], [x + 2 * s, y]]))
-        cv2.polylines(frame, lines, False, (0, 0, 0), 4)
-        cv2.polylines(frame, lines, False, WHITE, 2)
+    def _below(self, roll, pitch):
+        """Picture offset (right, down) in BASE_W units of the ground point directly below."""
+        # "Down" seen from the leaning drone: forward, right, down.
+        fwd, right, down = -math.sin(pitch), math.sin(roll) * math.cos(pitch), math.cos(roll) * math.cos(pitch)
+        down = max(down, 0.3)
+        return FOCAL_PX * right / down, -FOCAL_PX * fwd / down
 
-    def draw(self, frame, marker=None, link=None, level_line=True):
+    def _draw_middle(self, frame, k):
+        attitude, moving = self._get("attitude"), self._get("moving")
+        if attitude is None:
+            self._glide = None
+            return
+        target = attitude + (moving or (0.0, 0.0))
+        # Telemetry comes at 4 Hz: glide towards it so nothing jumps.
+        if self._glide is None:
+            self._glide = target
+        else:
+            self._glide = tuple(old + 0.35 * (new - old) for old, new in zip(self._glide, target))
+        roll, pitch, fwd, right = self._glide
+        mid = np.array([BASE_W / 2.0, frame.shape[0] / k / 2.0])
+        below = np.clip(self._below(roll, pitch), (-340, -230), (340, 165))    # stay clear of tapes and graphs
+        at = mid + below
+        lines = [np.array([mid + (a, b), mid + (c, d)]) for a, b, c, d in
+                 ((-22, 0, -7, 0), (7, 0, 22, 0), (0, -22, 0, -7), (0, 7, 0, 22))]
+        arrow = []
+        speed = math.hypot(fwd, right)
+        if moving is not None and speed >= MOVE_MIN:
+            way = np.array([right, -fwd]) / speed
+            side = np.array([-way[1], way[0]])
+            tip = at + way * (17 + min(speed * MOVE_PX, MOVE_MAX_PX))
+            arrow = [np.array([at + way * 15, tip]),
+                     np.array([tip - way * 13 + side * 8, tip, tip - way * 13 - side * 8])]
+        scaled = lambda items: [np.int32(points * k) for points in items]
+        centre, radius = tuple(int(v) for v in at * k), int(14 * k)
+        cv2.polylines(frame, scaled(lines + arrow), False, (0, 0, 0), 5)
+        cv2.circle(frame, centre, radius, (0, 0, 0), 5)
+        cv2.polylines(frame, scaled(lines), False, WHITE, 2)
+        cv2.circle(frame, centre, radius, GREEN, 2)
+        if arrow:
+            cv2.polylines(frame, scaled(arrow), False, GREEN, 2)
+
+    def draw(self, frame, marker=None, link=None, middle=True):
         """Draw everything on a BGR frame, in place.
 
         marker, link: (text, colour) for the two lines at the bottom.
-        level_line=False keeps the middle clear.
+        middle=False keeps the middle clear.
         """
         now = self._clock()
         height, width = frame.shape[:2]
@@ -494,5 +514,5 @@ class FlightHud:
         message = self._message_now(width, height, k, now)
         if message is not None:
             message.lay_on(frame)
-        if level_line:
-            self._draw_level_line(frame, k)
+        if middle:
+            self._draw_middle(frame, k)

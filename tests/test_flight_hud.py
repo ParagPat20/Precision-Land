@@ -26,7 +26,7 @@ def telemetry(lat=230000000, mah=1000, volts=24100):
     v.send("VFR_HUD", groundspeed=4.0, climb=-0.5, throttle=40)
     v.send("SYS_STATUS", voltage_battery=volts, current_battery=5530)
     v.send("BATTERY_STATUS", id=0, current_consumed=mah)
-    v.send("GLOBAL_POSITION_INT", lat=lat, lon=720000000, relative_alt=10200, hdg=9000)
+    v.send("GLOBAL_POSITION_INT", lat=lat, lon=720000000, relative_alt=10200, hdg=9000, vx=0, vy=400)
     v.send("ATTITUDE", roll=0.1, pitch=0.0)
     v.send("MISSION_CURRENT", seq=3, total=7)
     v.send("GPS_RAW_INT", satellites_visible=24)
@@ -52,7 +52,7 @@ def changed(frame, y0, y1, x0, x1):
 shown, frame = look()
 assert shown == {"volts": "--", "amps": "--", "used": "--", "hover": "HOV --", "time": "--:--",
                  "waypoint": "WP --", "sats": "SAT --", "vibe": "VIB --"}, shown
-assert not changed(frame, 300, 380, 500, 780)         # no level line without attitude
+assert not changed(frame, 300, 420, 500, 780)         # nothing in the middle without attitude
 assert (frame == 200).all(axis=2).mean() > 0.9 and not v.asked   # no boxes: the picture stays visible
 
 telemetry(); t[0] += 1
@@ -66,24 +66,34 @@ assert shown == {"volts": "24.1V", "amps": "55.3A", "used": "850mAh", "hover": "
                  "waypoint": "WP --", "sats": "SAT 24", "vibe": "VIB 12"}, shown
 away, direction = hud.home_vector()
 assert round(away) == 100 and round(direction) == 90, (away, direction)   # home south, nose east: to the right
-assert changed(frame, 300, 380, 500, 780)
+assert changed(frame, 300, 420, 500, 780)
 assert [name for _, name in v.asked] == [b"MOT_THST_HOVER"] * 2            # one per look, never in a burst
 v.mode = NS(name="AUTO")
 assert shown_now()["waypoint"] == "WP 3/7"
 v.send("MISSION_CURRENT", seq=3)                     # older firmware sends no total
 assert shown_now()["waypoint"] == "WP 3"
 
-# Level line: roll right = right end up, nose up = line below the middle
-def line_rows(roll, pitch):
-    hud._level = None
-    v.send("ATTITUDE", roll=roll, pitch=pitch)
+# The camera looks down, nose up in the picture. Nose up 0.1 rad: it looks forward, so the spot
+# below is lower in the picture. Roll right: it looks left, so the spot below is to the right.
+x, y = hud._below(0.0, 0.1); assert abs(x) < 1e-6 and 92 < y < 95, (x, y)
+x, y = hud._below(0.1, 0.0); assert 92 < x < 95 and abs(y) < 1e-6, (x, y)
+# Nose east (90), moving east = forward; moving north = left
+assert [round(v, 3) for v in hud._get("moving")] == [4.0, 0.0]
+v.send("GLOBAL_POSITION_INT", lat=230009000, lon=720000000, relative_alt=10200, hdg=9000, vx=200, vy=0)
+assert [round(a, 3) + 0.0 for a in hud._get("moving")] == [0.0, -2.0]
+
+
+def arrow_side(vx, vy):
+    hud._glide = None
+    v.send("ATTITUDE", roll=0.0, pitch=0.0)
+    v.send("GLOBAL_POSITION_INT", lat=230009000, lon=720000000, relative_alt=10200, hdg=9000, vx=vx, vy=vy)
     f = np.zeros((720, 1280, 3), np.uint8)
-    hud._draw_level_line(f, 1.0)
-    return [np.nonzero(f[:, x].any(axis=1))[0].mean() for x in (470, 810)]
-left, right = line_rows(0.15, 0.0)
-assert right < 338 < left, (left, right)
-left, right = line_rows(0.0, 0.07)
-assert left > 345 and right > 345, (left, right)
+    hud._draw_middle(f, 1.0)
+    rows, cols = np.nonzero(f.any(axis=2))
+    return cols.mean() - 640, rows.mean() - 360
+assert arrow_side(0, 400)[1] < -10                   # forward = up in the picture
+assert arrow_side(-400, 0)[0] > 10                   # south with the nose east = right
+assert max(map(abs, arrow_side(0, 0))) < 1           # standing still: no arrow
 
 # Messages: warnings stay, mission steps do not hide them, chatter is ignored
 v.send("STATUSTEXT", severity=6, text="ChibiOS: d103983f"); assert hud._message is None

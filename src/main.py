@@ -2289,7 +2289,7 @@ while True:
                         # Keep the middle clear while the landing marker is in view.
                         flight_hud.draw(frame, marker=(tag_str, color),
                                         link=(" | ".join(t for t in (link_text, cpu_text) if t), link_color),
-                                        level_line=time.time() - last_marker_seen > 1.0)
+                                        middle=time.time() - last_marker_seen > 1.0)
                 else:
                     hud_text = (f"{mode_str} | {armed_str} | ALT:{_fmt(alt_m, '.1f')}m | "
                                 f"BATT:{_fmt(batt_v, '.1f')}V | {tag_str}")

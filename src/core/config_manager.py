@@ -352,7 +352,7 @@ PARAM_DEFINITIONS: List[Dict[str, Any]] = [
         "default": True,
         "type": "bool",
         "env_var": "JECH_HUD_FLIGHT_DATA",
-        "description": "Show FPV-style flight data on the video: compass, speed and height tapes, level line, home arrow, battery, mAh used, learned hover throttle, armed time, waypoint, satellites, vibration, warnings, and 60 s graphs of height, throttle, current and battery. Recordings copy the stream, so they have it too."
+        "description": "Show FPV-style flight data on the video: compass, speed and height tapes, the spot directly below and the direction of movement, home arrow, battery, mAh used, learned hover throttle, armed time, waypoint, satellites, vibration, warnings, and 60 s graphs of height, throttle, current and battery. Recordings copy the stream, so they have it too."
     },
     {
         "name": "RTSP_RESOLUTION",
