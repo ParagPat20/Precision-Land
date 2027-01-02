@@ -34,10 +34,14 @@ def telemetry(lat=230000000, mah=1000, volts=24100):
     v.send("PARAM_VALUE", param_id="MOT_THST_HOVER", param_value=0.36)
 
 
+def shown_now():
+    return {label: text for label, text, _ in hud.values()}
+
+
 def look():
     frame = np.full((720, 1280, 3), 200, np.uint8)
     hud.draw(frame)
-    return dict(hud.values()), frame
+    return shown_now(), frame
 
 
 def changed(frame, y0, y1, x0, x1):
@@ -64,9 +68,9 @@ assert round(away) == 100 and round(direction) == 90, (away, direction)   # home
 assert changed(frame, 300, 380, 500, 780)
 assert [name for _, name in v.asked] == [b"MOT_THST_HOVER"] * 2            # one per look, never in a burst
 v.mode = NS(name="AUTO")
-assert dict(hud.values())["WAYPOINT"] == "3/7"
+assert shown_now()["WAYPOINT"] == "3/7"
 v.send("MISSION_CURRENT", seq=3)                     # older firmware sends no total
-assert dict(hud.values())["WAYPOINT"] == "3"
+assert shown_now()["WAYPOINT"] == "3"
 
 # Level line: roll right = right end up, nose up = line below the middle
 def line_rows(roll, pitch):
@@ -108,4 +112,13 @@ assert shown["ARMED TIME"] == shown["USED"] == "--" and hud.home_vector() == (No
 
 for w, h in ((640, 360), (960, 540), (1280, 720), (640, 480)):   # camera sizes
     hud.draw(np.zeros((h, w, 3), np.uint8))
+# A new text must fully replace the old one, and an unchanged one must not be drawn again
+from flight_hud import Panel, WHITE
+a, b = Panel(0, 0, 200, 40, 1.0), Panel(0, 0, 200, 40, 1.0)
+for text in ("88888 mAh", "1 V"): a.value((3, 5, 150, 30), text, 0.74, WHITE)
+b.value((3, 5, 150, 30), "1 V", 0.74, WHITE)
+assert (a.ink == b.ink).all() and (a.dark == b.dark).all()
+a.ink[:] = 7
+a.value((3, 5, 150, 30), "1 V", 0.74, WHITE)
+assert (a.ink == 7).all()
 print("flight HUD: all checks passed")
