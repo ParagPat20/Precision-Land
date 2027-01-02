@@ -352,7 +352,7 @@ PARAM_DEFINITIONS: List[Dict[str, Any]] = [
         "default": True,
         "type": "bool",
         "env_var": "JECH_HUD_FLIGHT_DATA",
-        "description": "Show FPV-style flight data on the video: compass, speed and height tapes, the spot directly below and the direction of movement, home arrow, battery, mAh used, learned hover throttle, armed time, waypoint, satellites, vibration, warnings, and 60 s graphs of height, throttle, current and battery. Recordings copy the stream, so they have it too."
+        "description": "Show FPV-style flight data on the video: compass, speed and height tapes, the spot directly below and the direction of movement, home arrow, battery, mAh used, learned hover throttle, armed time, waypoint, satellites, vibration, warnings, and 60 s graphs of height, throttle, current and battery. Recordings have it too."
     },
     {
         "name": "RTSP_RESOLUTION",
@@ -362,7 +362,7 @@ PARAM_DEFINITIONS: List[Dict[str, Any]] = [
         "options": ["camera", "1280x720", "960x540", "640x360"],
         "unit": "WxH",
         "env_var": "JECH_RTSP_RESOLUTION",
-        "description": "Size of the live HUD stream (and of flight recordings, which copy it). 'camera' sends the full camera size. The Pi 5 has no hardware video encoder, so a smaller size directly saves CPU and heat: 960x540 needs about 40% less encoding work than 1280x720. Marker detection always uses the full camera image."
+        "description": "Size of the live HUD stream (flight recordings have the full camera size unless RECORD_QUALITY is 'stream'). 'camera' sends the full camera size. The Pi 5 has no hardware video encoder, so a smaller size directly saves CPU and heat: 960x540 needs about 40% less encoding work than 1280x720. Marker detection always uses the full camera image."
     },
     {
         "name": "RECORD_ON_ARM_ENABLED",
@@ -371,6 +371,15 @@ PARAM_DEFINITIONS: List[Dict[str, Any]] = [
         "type": "bool",
         "env_var": "JECH_RECORD_ENABLED",
         "description": "Automatically record onboard high-definition video during armed flight."
+    },
+    {
+        "name": "RECORD_QUALITY",
+        "category": "Streaming & Recording",
+        "default": "high",
+        "type": "choice",
+        "options": ["high", "stream"],
+        "env_var": "JECH_RECORD_QUALITY",
+        "description": "high: flight videos are encoded on the drone at the full camera size (up to 60 MB per minute, about a third of one CPU core) and switch to 'stream' by themselves if the Pi slows down from heat. stream: a copy of the small live stream, almost no CPU. Applies after the drone service restarts."
     },
     {
         "name": "RECORD_FPS",

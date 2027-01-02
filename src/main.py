@@ -104,6 +104,7 @@ from servo_controller import ServoController
 from rtsp_streamer import RTSPStreamer
 from link_stats import LinkStats
 from flight_hud import FlightHud
+from quality_recorder import QualityRecorder
 from pi_thermal import PiThermalMonitor
 from core.config_manager import config_manager
 from core import dock_weight
@@ -2174,6 +2175,16 @@ if rtsp_streamer is None and isinstance(video_recorder, StreamCopyRecorder):
         drone_id=DRONE_ID,
     )
     print("[VIDEO] Live stream unavailable; flight recordings will be encoded separately.", flush=True)
+
+# Full-quality recording from the camera pictures; the stream copy takes over if the Pi gets too hot.
+if isinstance(video_recorder, StreamCopyRecorder) and str(config_manager.get("RECORD_QUALITY", "high")) == "high":
+    video_recorder = QualityRecorder(
+        recordings_root_dir=video_recorder.recordings_root_dir,
+        drone_id=DRONE_ID,
+        fallback=video_recorder,
+        is_throttling=lambda: pi_thermal is not None and pi_thermal.throttling_now(),
+    )
+    print("[VIDEO] Flight recordings: full camera size, separate from the live stream.", flush=True)
 
 # Radio link statistics (WFB-ng) for the HUD; optional, video works without it.
 try:
