@@ -103,6 +103,7 @@ from core.mission_generator import DeliveryTemplate, LatLng
 from servo_controller import ServoController
 from rtsp_streamer import RTSPStreamer
 from link_stats import LinkStats
+from flight_hud import FlightHud
 from pi_thermal import PiThermalMonitor
 from core.config_manager import config_manager
 from core import dock_weight
@@ -2184,6 +2185,13 @@ try:
 except Exception as link_err:
     link_stats = None
     print(f"[LINK STATS] Disabled: {link_err}", flush=True)
+
+# FPV-style flight data on the video (level line, speed, height, home arrow, battery, graphs).
+try:
+    flight_hud = FlightHud(vehicle)
+except Exception as flight_hud_err:
+    flight_hud = None
+    print(f"[HUD] Flight data overlay disabled: {flight_hud_err}", flush=True)
                 
 time_0 = 0.0
 _plnd_stats = {"t": time.time(), "frames": 0, "found": 0, "sent": 0}
@@ -2203,6 +2211,8 @@ confidence_threshold = float(config_manager.get("PLND_CONF_THRESH", 20.0))
 print(f"Rolling Stability Buffer initialized (size: {buffer_size_val}, threshold: {confidence_threshold}%)", flush=True)
 
 last_recorded_ts = 0.0
+last_hud_ts = 0.0
+last_marker_seen = 0.0
 
 _loop_error_count = 0
 _loop_error_last_log = 0.0
@@ -2270,8 +2280,13 @@ while True:
                         draw_steer_dial(frame, gx_cm, gy_cm, frame_label=frame_label)
                     except Exception:
                         pass
-                hud_text = (f"{mode_str} | {armed_str} | ALT:{_fmt(alt_m, '.1f')}m | "
-                            f"BATT:{_fmt(batt_v, '.1f')}V | {tag_str}")
+                frame_ts_hud = getattr(aruco_tracker, "last_frame_ts", 0.0)
+                show_strip = flight_hud is not None and bool(config_manager.get("HUD_FLIGHT_DATA", True))
+                if show_strip:      # height and battery are in the overlay
+                    hud_text = f"{mode_str} | {armed_str} | {tag_str}"
+                else:
+                    hud_text = (f"{mode_str} | {armed_str} | ALT:{_fmt(alt_m, '.1f')}m | "
+                                f"BATT:{_fmt(batt_v, '.1f')}V | {tag_str}")
                 if pi_thermal is not None:
                     hud_text += f" | {pi_thermal.hud_text()}"
                 color = (0, 255, 0) if marker_found else (0, 165, 255)
@@ -2281,6 +2296,12 @@ while True:
                     # Dark outline first so the line stays readable on bright backgrounds.
                     cv2.putText(frame, link_text, (25, 78), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 4, cv2.LINE_AA)
                     cv2.putText(frame, link_text, (25, 78), cv2.FONT_HERSHEY_SIMPLEX, 0.6, link_color, 2, cv2.LINE_AA)
+                if show_strip and frame_ts_hud != last_hud_ts:   # never twice on one picture
+                    last_hud_ts = frame_ts_hud
+                    if marker_found:
+                        last_marker_seen = time.time()
+                    # Keep the middle clear while the landing marker is in view.
+                    flight_hud.draw(frame, level_line=time.time() - last_marker_seen > 1.0)
             except Exception as hud_err:
                 if time.time() - _loop_error_last_log > 5.0:
                     print(f"[HUD] Overlay error (frame still streamed): {hud_err!r}", flush=True)

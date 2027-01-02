@@ -347,6 +347,14 @@ PARAM_DEFINITIONS: List[Dict[str, Any]] = [
         "description": "Rolling keyframes (x264 intra-refresh): each frame refreshes a strip of the picture, so grey blocks from lost radio packets clear within a second and the stream has no keyframe bursts. Off sends one full keyframe per second. Applies after the drone service restarts."
     },
     {
+        "name": "HUD_FLIGHT_DATA",
+        "category": "Streaming & Recording",
+        "default": True,
+        "type": "bool",
+        "env_var": "JECH_HUD_FLIGHT_DATA",
+        "description": "Show FPV-style flight data on the video: level line, speed, height, home arrow, heading, battery, mAh used, armed time, waypoint, learned hover throttle, vibration, satellites, warnings, and 60 s graphs of height, throttle and current. Recordings copy the stream, so they have it too."
+    },
+    {
         "name": "RTSP_RESOLUTION",
         "category": "Streaming & Recording",
         "default": "camera",
