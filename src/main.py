@@ -1656,22 +1656,18 @@ def draw_steer_dial(frame, fwd_cm, right_cm, full_scale_cm=50.0, on_target_cm=5.
     h, w = frame.shape[:2]
     r = int(min(w, h) * 0.11)
     cx, cy = w - r - 25, h // 2
-    # Shade only the dial's own square (copying the whole picture every frame costs CPU).
-    x0, y0 = max(0, cx - r - 8), max(0, cy - r - 8)
-    x1, y1 = min(w, cx + r + 9), min(h, cy + r + 9)
-    roi = frame[y0:y1, x0:x1]
-    shade = roi.copy()
-    cv2.circle(shade, (cx - x0, cy - y0), r + 8, (0, 0, 0), -1)
-    cv2.addWeighted(shade, 0.45, roi, 0.55, 0, roi)
-    cv2.circle(frame, (cx, cy), r, (200, 200, 200), 1, cv2.LINE_AA)
-    cv2.circle(frame, (cx, cy), max(3, int(r * on_target_cm / full_scale_cm)), (0, 255, 0), 1, cv2.LINE_AA)
+    for radius, ring in ((r, (255, 255, 255)), (max(3, int(r * on_target_cm / full_scale_cm)), (0, 255, 0))):
+        cv2.circle(frame, (cx, cy), radius, (0, 0, 0), 4)
+        cv2.circle(frame, (cx, cy), radius, ring, 2, cv2.LINE_AA)
     # Drone: small triangle, nose up.
     s = max(6, r // 6)
     tri = np.array([[cx, cy - s], [cx - int(s * 0.7), cy + int(s * 0.7)], [cx + int(s * 0.7), cy + int(s * 0.7)]], np.int32)
     cv2.fillPoly(frame, [tri], (255, 255, 255), cv2.LINE_AA)
+    cv2.putText(frame, "NOSE", (cx - 22, cy - r - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 4)
     cv2.putText(frame, "NOSE", (cx - 22, cy - r - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1, cv2.LINE_AA)
     if frame_label:
         (lw, _), _ = cv2.getTextSize(frame_label, cv2.FONT_HERSHEY_SIMPLEX, 0.4, 1)
+        cv2.putText(frame, frame_label, (cx - lw // 2, cy + r - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 0, 0), 3)
         cv2.putText(frame, frame_label, (cx - lw // 2, cy + r - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (200, 200, 200), 1, cv2.LINE_AA)
     dist = math.hypot(fwd_cm, right_cm)
     if dist <= on_target_cm:
@@ -2282,26 +2278,28 @@ while True:
                         pass
                 frame_ts_hud = getattr(aruco_tracker, "last_frame_ts", 0.0)
                 show_strip = flight_hud is not None and bool(config_manager.get("HUD_FLIGHT_DATA", True))
-                if show_strip:      # height and battery are in the overlay
-                    hud_text = f"{mode_str} | {armed_str} | {tag_str}"
+                color = (0, 255, 0) if marker_found else (0, 165, 255)
+                cpu_text = pi_thermal.hud_text() if pi_thermal is not None else ""
+                link_text, link_color = link_stats.hud_line() if link_stats is not None else ("", color)
+                if show_strip:
+                    if frame_ts_hud != last_hud_ts:      # never twice on one picture
+                        last_hud_ts = frame_ts_hud
+                        if marker_found:
+                            last_marker_seen = time.time()
+                        # Keep the middle clear while the landing marker is in view.
+                        flight_hud.draw(frame, marker=(tag_str, color),
+                                        link=(" | ".join(t for t in (link_text, cpu_text) if t), link_color),
+                                        level_line=time.time() - last_marker_seen > 1.0)
                 else:
                     hud_text = (f"{mode_str} | {armed_str} | ALT:{_fmt(alt_m, '.1f')}m | "
                                 f"BATT:{_fmt(batt_v, '.1f')}V | {tag_str}")
-                if pi_thermal is not None:
-                    hud_text += f" | {pi_thermal.hud_text()}"
-                color = (0, 255, 0) if marker_found else (0, 165, 255)
-                cv2.putText(frame, hud_text, (25, 45), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2, cv2.LINE_AA)
-                if link_stats is not None:
-                    link_text, link_color = link_stats.hud_line()
-                    # Dark outline first so the line stays readable on bright backgrounds.
-                    cv2.putText(frame, link_text, (25, 78), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 4, cv2.LINE_AA)
-                    cv2.putText(frame, link_text, (25, 78), cv2.FONT_HERSHEY_SIMPLEX, 0.6, link_color, 2, cv2.LINE_AA)
-                if show_strip and frame_ts_hud != last_hud_ts:   # never twice on one picture
-                    last_hud_ts = frame_ts_hud
-                    if marker_found:
-                        last_marker_seen = time.time()
-                    # Keep the middle clear while the landing marker is in view.
-                    flight_hud.draw(frame, level_line=time.time() - last_marker_seen > 1.0)
+                    if cpu_text:
+                        hud_text += f" | {cpu_text}"
+                    cv2.putText(frame, hud_text, (25, 45), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2, cv2.LINE_AA)
+                    if link_text:
+                        # Dark outline first so the line stays readable on bright backgrounds.
+                        cv2.putText(frame, link_text, (25, 78), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 4, cv2.LINE_AA)
+                        cv2.putText(frame, link_text, (25, 78), cv2.FONT_HERSHEY_SIMPLEX, 0.6, link_color, 2, cv2.LINE_AA)
             except Exception as hud_err:
                 if time.time() - _loop_error_last_log > 5.0:
                     print(f"[HUD] Overlay error (frame still streamed): {hud_err!r}", flush=True)
